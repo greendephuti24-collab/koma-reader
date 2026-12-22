@@ -44,7 +44,9 @@ export function ComicCard({
         />
 
         <div className="cover-top-row">
-          <span className="cover-pill">Bab {comic.latestChapterNumber}</span>
+          <span className="cover-pill">
+            {comic.isWebPortal ? 'Web Langsung' : `Bab ${comic.latestChapterNumber}`}
+          </span>
           <button
             type="button"
             className={`cover-bookmark-btn ${isBookmarked ? 'is-saved' : ''}`}

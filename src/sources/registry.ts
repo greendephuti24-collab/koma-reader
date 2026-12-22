@@ -29,7 +29,10 @@ export interface AggregatedCatalogResult {
 export async function loadCatalogFromSources(
   sources: ComicSourceConfig[]
 ): Promise<AggregatedCatalogResult> {
-  const activeSources = sources.filter((s) => s.enabled);
+  const activeSources = [...sources.filter((s) => s.enabled)].sort((a, b) => {
+    if (Boolean(a.builtin) === Boolean(b.builtin)) return 0;
+    return a.builtin ? 1 : -1;
+  });
   const results = await Promise.allSettled(
     activeSources.map(async (source) => {
       const adapter = instantiateAdapter(source);

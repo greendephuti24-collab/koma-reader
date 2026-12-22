@@ -90,38 +90,103 @@ function mapDirectJsonCatalog(
     });
 }
 
+function createWebPortalFallbackCard(config: ComicSourceConfig): ComicItem {
+  let host = config.baseUrl;
+  try {
+    host = new URL(config.baseUrl).hostname.replace(/^www\./, '');
+  } catch {
+    // Keep baseUrl
+  }
+
+  return {
+    id: `portal-${config.id}`,
+    sourceId: config.id,
+    sourceName: config.name,
+    title: config.name,
+    author: host,
+    cover: './assets/covers/menara-kabut.jpg',
+    status: 'ongoing',
+    genres: ['Web Komik'],
+    synopsis: `Buka dan baca komik langsung dari ${config.baseUrl} di dalam Koma dengan filter kenyamanan mata.`,
+    updatedAt: 'Baca Langsung',
+    latestChapterNumber: 1,
+    chapters: [],
+    url: config.baseUrl,
+    detailLoaded: true,
+    isWebPortal: true,
+  };
+}
+
 /**
- * Fetch remote HTML/JSON from a static browser host using public CORS bridges
- * when Koma's own /api proxy is not present (e.g. GitHub Pages).
+ * Races multiple public CORS bridges in parallel with a tight timeout
+ * so static GitHub Pages loads external comic websites quickly.
  */
 async function fetchTextViaCorsBridge(targetUrl: string): Promise<string | null> {
-  const endpoints = [
-    `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
-    `https://corsproxy.io/?url=${encodeURIComponent(targetUrl)}`,
+  const bridges: Array<() => Promise<string>> = [
+    async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6500);
+      try {
+        const res = await fetch(
+          `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        if (!text || text.length < 100) throw new Error('Empty');
+        return text;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6500);
+      try {
+        const res = await fetch(
+          `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        if (!text || text.length < 100) throw new Error('Empty');
+        return text;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6500);
+      try {
+        const res = await fetch(
+          `https://corsproxy.io/?url=${encodeURIComponent(targetUrl)}`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        if (!text || text.length < 100) throw new Error('Empty');
+        return text;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
   ];
 
-  for (const endpoint of endpoints) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9000);
-      const res = await fetch(endpoint, { signal: controller.signal });
-      clearTimeout(timer);
-      if (res.ok) {
-        const text = await res.text();
-        if (text && text.length > 80) return text;
-      }
-    } catch {
-      // Try next bridge
-    }
+  try {
+    return await Promise.any(bridges.map((fn) => fn()));
+  } catch {
+    return null;
   }
-  return null;
 }
 
 /**
  * Universal adapter:
  * 1) Uses Koma backend /api/source/* when running with server/index.mjs
  * 2) Uses direct fetch for CORS-enabled JSON feeds / raw GitHub repos
- * 3) Falls back to client-side CORS bridge + DOMParser HTML comic scraper on GitHub Pages
+ * 3) Races browser CORS bridges + DOMParser HTML comic scraper on GitHub Pages
+ * 4) Always falls back to a Direct Web Portal card for added websites so they
+ *    NEVER disappear from Beranda / Pustaka even if the site blocks scraping.
  */
 export function createUniversalAdapter(config: ComicSourceConfig): ComicSourceAdapter {
   return {
@@ -138,7 +203,9 @@ export function createUniversalAdapter(config: ComicSourceConfig): ComicSourceAd
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         if (res.ok && ct.includes('json')) {
           const payload = (await res.json()) as { comics?: ComicItem[] };
-          return payload.comics ?? [];
+          if (payload.comics && payload.comics.length > 0) {
+            return payload.comics;
+          }
         }
       } catch {
         // Static hosting fallback below
@@ -150,32 +217,40 @@ export function createUniversalAdapter(config: ComicSourceConfig): ComicSourceAd
           const directRes = await fetch(config.baseUrl);
           if (directRes.ok) {
             const payload = (await directRes.json()) as unknown;
-            return mapDirectJsonCatalog(payload, config);
+            const mapped = mapDirectJsonCatalog(payload, config);
+            if (mapped.length > 0) return mapped;
           }
         } catch {
           // Continue to CORS bridge
         }
       }
 
-      // 3. Static GitHub Pages fallback: fetch website HTML via CORS bridge & parse in browser
+      // 3. Static GitHub Pages fallback: fetch website HTML via parallel CORS bridges & parse in browser
       const text = await fetchTextViaCorsBridge(config.baseUrl);
-      if (!text) {
-        // Graceful empty catalog for sites behind Cloudflare — still readable via Direct Web Viewer!
-        return [];
-      }
+      if (text) {
+        const trimmed = text.trim();
+        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+          try {
+            const parsed = JSON.parse(trimmed) as unknown;
+            const jsonComics = mapDirectJsonCatalog(parsed, config);
+            if (jsonComics.length > 0) return jsonComics;
+          } catch {
+            // Fall through to HTML parsing
+          }
+        }
 
-      const trimmed = text.trim();
-      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-        try {
-          const parsed = JSON.parse(trimmed) as unknown;
-          const jsonComics = mapDirectJsonCatalog(parsed, config);
-          if (jsonComics.length > 0) return jsonComics;
-        } catch {
-          // Fall through to HTML parsing
+        const htmlComics = parseHtmlCatalogClient(text, config.baseUrl, config.id, config.name);
+        if (htmlComics.length > 0) {
+          return htmlComics;
         }
       }
 
-      return parseHtmlCatalogClient(text, config.baseUrl, config.id, config.name);
+      // 4. Guaranteed Direct Web Portal card so the user's added site ALWAYS appears in Beranda & Pustaka
+      if (config.baseUrl.startsWith('http')) {
+        return [createWebPortalFallbackCard(config)];
+      }
+
+      return [];
     },
 
     async getChapterPages(_comic: ComicItem, chapter: Chapter): Promise<ComicPage[]> {
