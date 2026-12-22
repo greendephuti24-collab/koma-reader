@@ -1,5 +1,7 @@
 import express from 'express';
 import cors from 'cors';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   fetchRemoteText,
   normalizeExternalUrl,
@@ -8,8 +10,12 @@ import {
   parseUniversalPages,
 } from './smartScraper.mjs';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DIST_DIR = path.resolve(__dirname, '..', 'dist');
+
 const app = express();
-const PORT = process.env.KOMA_API_PORT || 3001;
+const PORT = Number(process.env.PORT || process.env.KOMA_API_PORT || 8080);
 
 app.use(cors());
 app.use(express.json());
@@ -46,15 +52,11 @@ function parseSafeHttpUrl(rawUrl) {
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
-    service: 'koma-source-proxy',
-    adapters: ['local-demo', 'json-feed', 'universal-web-xml'],
+    service: 'koma-mirror-server',
     timestamp: new Date().toISOString(),
   });
 });
 
-/**
- * Proxy JSON feeds (auto-converts GitHub blob URLs to raw URLs).
- */
 app.get('/api/proxy/json', async (req, res) => {
   const url = parseSafeHttpUrl(req.query.url);
   if (!url) {
@@ -77,9 +79,6 @@ app.get('/api/proxy/json', async (req, res) => {
   }
 });
 
-/**
- * Universal catalog endpoint: reads JSON, RSS/OPDS XML, or HTML comic website.
- */
 app.get('/api/source/catalog', async (req, res) => {
   const url = parseSafeHttpUrl(req.query.url);
   if (!url) {
@@ -112,9 +111,6 @@ app.get('/api/source/catalog', async (req, res) => {
   }
 });
 
-/**
- * Universal comic detail endpoint: fetches synopsis, genres, and chapter list.
- */
 app.get('/api/source/detail', async (req, res) => {
   const url = parseSafeHttpUrl(req.query.url);
   if (!url) {
@@ -135,9 +131,6 @@ app.get('/api/source/detail', async (req, res) => {
   }
 });
 
-/**
- * Universal chapter pages endpoint: extracts comic panel images with Referer proxy.
- */
 app.get('/api/source/pages', async (req, res) => {
   const url = parseSafeHttpUrl(req.query.url);
   if (!url) {
@@ -158,9 +151,6 @@ app.get('/api/source/pages', async (req, res) => {
   }
 });
 
-/**
- * Proxy comic cover/page images with Referer header to prevent hotlink blocking.
- */
 app.get('/api/proxy/image', async (req, res) => {
   const url = parseSafeHttpUrl(req.query.url);
   if (!url) {
@@ -169,19 +159,32 @@ app.get('/api/proxy/image', async (req, res) => {
 
   const referer = typeof req.query.referer === 'string' ? req.query.referer : url.origin;
 
-  try {
+  const fetchImg = async (refHeader) => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
-    const response = await fetch(url.toString(), {
-      signal: controller.signal,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
-        Referer: referer,
-        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-      },
-    });
-    clearTimeout(timeout);
+    try {
+      return await fetch(url.toString(), {
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          ...(refHeader ? { Referer: refHeader } : {}),
+        },
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+
+  try {
+    let response = await fetchImg(referer);
+    if (response.status === 403 || response.status === 401) {
+      response = await fetchImg(url.origin);
+    }
+    if (response.status === 403 || response.status === 401) {
+      response = await fetchImg('');
+    }
 
     if (!response.ok) {
       return res.status(response.status).send('Image fetch failed');
@@ -201,6 +204,13 @@ app.get('/api/proxy/image', async (req, res) => {
   }
 });
 
-app.listen(PORT, '127.0.0.1', () => {
-  console.log(`[Koma Proxy] Aktif di http://127.0.0.1:${PORT}`);
+// Serve built Vite SPA in production (Cloud Run)
+app.use(express.static(DIST_DIR, { maxAge: '1h' }));
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/')) return next();
+  return res.sendFile(path.join(DIST_DIR, 'index.html'));
+});
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`[Koma Mirror Server] Aktif di http://0.0.0.0:${PORT}`);
 });

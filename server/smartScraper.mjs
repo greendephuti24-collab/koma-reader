@@ -6,7 +6,6 @@ const BROWSER_UA =
 export function normalizeExternalUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
   let trimmed = rawUrl.trim();
-  // Auto-convert GitHub file viewer URLs to raw.githubusercontent.com
   const ghBlob = trimmed.match(
     /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/(.+)$/i
   );
@@ -58,7 +57,7 @@ export async function fetchRemoteText(url, referer) {
 }
 
 function pickImageAttr($img) {
-  const attrs = ['data-src', 'data-lazy-src', 'data-original', 'data-cfsrc', 'src'];
+  const attrs = ['data-src', 'data-lazy-src', 'data-original', 'data-cfsrc', 'data-litespeed-src', 'src'];
   for (const attr of attrs) {
     const val = $img.attr(attr);
     if (val && !val.startsWith('data:image/svg') && !val.startsWith('data:image/gif')) {
@@ -69,13 +68,15 @@ function pickImageAttr($img) {
 }
 
 function extractChapterNumber(text, fallback) {
-  const match = text.match(/(?:ch(?:apter)?|bab|ep(?:isode)?)\s*[.:#-]?\s*(\d+(?:\.\d+)?)/i)
-    || text.match(/\b(\d+(?:\.\d+)?)\b/);
+  const match =
+    text.match(/(?:ch(?:apter)?|bab|ep(?:isode)?)\s*[.:#-]?\s*(\d+(?:\.\d+)?)/i) ||
+    text.match(/\b(\d+(?:\.\d+)?)\b/);
   return match ? Number(match[1]) : fallback;
 }
 
 /**
- * Parse a catalog from JSON, RSS/Atom/OPDS XML, or HTML comic website.
+ * Parse a catalog from JSON, RSS/Atom/OPDS XML, or HTML comic website
+ * (Komiku, Themesia/ManhwaLand/Komikcast, Madara/WP-Manga, Generic).
  */
 export function parseUniversalCatalog({ text, contentType, url, sourceId, sourceName }) {
   const trimmed = text.trim();
@@ -114,7 +115,7 @@ export function parseUniversalCatalog({ text, contentType, url, sourceId, source
               author: String(item.author || sourceName),
               cover: item.cover
                 ? proxyImageUrl(resolveAbsoluteUrl(item.cover, url), url)
-                : '/assets/covers/senja-kyoto.jpg',
+                : './favicon.svg',
               status: item.status === 'completed' ? 'completed' : 'ongoing',
               genres:
                 Array.isArray(item.genres) && item.genres.length > 0
@@ -169,9 +170,9 @@ export function parseUniversalCatalog({ text, contentType, url, sourceId, source
         sourceName,
         title,
         author: $el.find('author name, dc\\:creator').first().text().trim() || sourceName,
-        cover: absCover ? proxyImageUrl(absCover, url) : '/assets/covers/menara-kabut.jpg',
+        cover: absCover ? proxyImageUrl(absCover, url) : './favicon.svg',
         status: 'ongoing',
-        genres: ['Feed'],
+        genres: ['Komik'],
         synopsis: summary || 'Dari feed sumber komik.',
         updatedAt: $el.find('updated, pubDate').first().text().trim().slice(0, 16) || 'Baru',
         latestChapterNumber: extractChapterNumber(title, 1),
@@ -183,45 +184,48 @@ export function parseUniversalCatalog({ text, contentType, url, sourceId, source
     if (items.length > 0) return items;
   }
 
-  // 3. HTML Comic Website Smart Parser (Madara / MangaStream / WP-Manga / Komikcast / Generic)
+  // 3. HTML Comic Website Smart Parser (Komiku / Themesia / MangaStream / Madara)
   const $ = cheerio.load(text);
   const candidates = [];
   const seenHref = new Set();
 
   const cardSelectors = [
+    '.ls4',
+    '.ls2',
+    '.bge',
+    '.listupd .bs .bsx',
     '.bs .bsx',
     '.utao .uta',
     '.page-item-detail',
     '.list-update_item',
     '.manga-item',
     '.comic-item',
-    'article',
     '.series-card',
-    '.bge',
+    'article',
   ];
 
   const collectFromNodes = (nodes) => {
     nodes.forEach((node) => {
       if (candidates.length >= 36) return;
       const $node = $(node);
-      const $link = $node.find('a[href]').first();
+      const $link = $node.find('.ls4j h3 a[href], .ls2j h3 a[href], .kan a[href], a[href]').first();
       const href = resolveAbsoluteUrl($link.attr('href'), url);
       if (!href || seenHref.has(href)) return;
 
       const $img = $node.find('img').first();
       const rawImg = pickImageAttr($img);
       const coverAbs = resolveAbsoluteUrl(rawImg, url);
-      if (!coverAbs) return;
+      if (!coverAbs || /logo|icon|avatar|banner|ads/i.test(coverAbs)) return;
 
       const title =
-        $node.find('.tt, .title, h2, h3, h4, .post-title').first().text().trim() ||
+        $node.find('.tt, .title, .ls4j h3, .ls2j h3, .kan h3, h2, h3, h4, .post-title').first().text().replace(/\s+/g, ' ').trim() ||
         $link.attr('title')?.trim() ||
         $img.attr('alt')?.trim() ||
         '';
       if (!title || title.length < 2) return;
 
       const chapText =
-        $node.find('.epxs, .chapter, .ch, .latest-chap, .ep').first().text().trim() || '';
+        $node.find('.ls24, .epxs, .chapter, .ch, .latest-chap, .new1, .ep, .ls4s').first().text().replace(/\s+/g, ' ').trim() || '';
       const latestNum = extractChapterNumber(chapText, 1);
 
       seenHref.add(href);
@@ -233,8 +237,8 @@ export function parseUniversalCatalog({ text, contentType, url, sourceId, source
         author: sourceName,
         cover: proxyImageUrl(coverAbs, url),
         status: /tamat|completed|end/i.test($node.text()) ? 'completed' : 'ongoing',
-        genres: ['Web Komik'],
-        synopsis: 'Ketuk komik ini untuk memuat sinopsis dan daftar bab langsung dari sumber.',
+        genres: ['Komik'],
+        synopsis: 'Ketuk komik ini untuk memuat sinopsis dan daftar bab.',
         updatedAt: chapText || 'Terbaru',
         latestChapterNumber: latestNum,
         chapters: [],
@@ -252,7 +256,7 @@ export function parseUniversalCatalog({ text, contentType, url, sourceId, source
     }
   }
 
-  // Fallback generic scan: any link wrapping an image with meaningful title/alt
+  // Fallback generic scan
   if (candidates.length < 4) {
     $('a[href]').each((_i, el) => {
       if (candidates.length >= 30) return;
@@ -260,12 +264,12 @@ export function parseUniversalCatalog({ text, contentType, url, sourceId, source
       const $img = $a.find('img').first();
       if ($img.length === 0) return;
       const href = resolveAbsoluteUrl($a.attr('href'), url);
-      if (!href || seenHref.has(href) || /login|register|privacy|contact|discord|facebook|twitter/i.test(href)) {
+      if (!href || seenHref.has(href) || /login|register|privacy|contact|discord|facebook|twitter|instagram|telegram/i.test(href)) {
         return;
       }
       const rawImg = pickImageAttr($img);
       const coverAbs = resolveAbsoluteUrl(rawImg, url);
-      if (!coverAbs || /logo|icon|avatar|banner|ads/i.test(coverAbs)) return;
+      if (!coverAbs || /logo|icon|avatar|banner|ads|svg/i.test(coverAbs)) return;
       const title = ($a.attr('title') || $img.attr('alt') || $a.text()).replace(/\s+/g, ' ').trim();
       if (!title || title.length < 3 || title.length > 110) return;
 
@@ -278,8 +282,8 @@ export function parseUniversalCatalog({ text, contentType, url, sourceId, source
         author: sourceName,
         cover: proxyImageUrl(coverAbs, url),
         status: 'ongoing',
-        genres: ['Web Komik'],
-        synopsis: 'Ketuk untuk memuat daftar bab langsung dari situs sumber.',
+        genres: ['Komik'],
+        synopsis: 'Ketuk untuk memuat daftar bab.',
         updatedAt: 'Terbaru',
         latestChapterNumber: 1,
         chapters: [],
@@ -293,20 +297,20 @@ export function parseUniversalCatalog({ text, contentType, url, sourceId, source
 }
 
 /**
- * Parse comic detail page (synopsis, genres, status, chapter links).
+ * Parse comic detail page (synopsis, genres, chapter links).
  */
 export function parseUniversalDetail({ text, url }) {
   const $ = cheerio.load(text);
 
   const synopsis =
-    $('.entry-content[itemprop="description"], .summary__content, .desc, .sinopsis, .description-summary')
+    $('.entry-content[itemprop="description"], .summary__content, .desc, .sinopsis, .description-summary, #Sinopsis p')
       .first()
       .text()
       .replace(/\s+/g, ' ')
       .trim() || '';
 
   const genres = [];
-  $('.mgen a, .genres-content a, .genre-info a, a[rel="tag"]').each((_i, el) => {
+  $('.mgen a, .genres-content a, .genre-info a, .genre li a, .genre a, a[rel="tag"]').each((_i, el) => {
     const g = $(el).text().trim();
     if (g && g.length < 28 && !genres.includes(g)) genres.push(g);
   });
@@ -314,6 +318,8 @@ export function parseUniversalDetail({ text, url }) {
   const chapters = [];
   const seenCh = new Set();
   const chapterSelectors = [
+    '#Daftar_Chapter td.judulseries a[href]',
+    '#Daftar_Chapter a[href]',
     '#chapterlist li a[href]',
     '.wp-manga-chapter a[href]',
     '.eplister li a[href]',
@@ -353,7 +359,6 @@ export function parseUniversalDetail({ text, url }) {
     }
   }
 
-  // Fallback chapter link detection by URL/text pattern
   if (chapters.length === 0) {
     const fallback = $('a[href]')
       .toArray()
@@ -374,40 +379,115 @@ export function parseUniversalDetail({ text, url }) {
 
 /**
  * Extract comic panel image URLs from a chapter page.
+ * Strategy order:
+ * 1) Inline script JSON (Themesia ts_reader.run, "images":[...], Madara chapter_preloaded_images)
+ * 2) Dedicated reader container DOM + <noscript> img tags (Komiku, MangaStream, Madara, etc.)
+ * 3) Smart body image fallback (excluding header/nav/footer/sidebar/related)
  */
 export function parseUniversalPages({ text, url }) {
-  const $ = cheerio.load(text);
-  const selectors = [
-    '#readerarea img',
-    '.reading-content img',
-    '.chapter-content img',
-    '.container-chapter-reader img',
-    '.main-reading-area img',
-    'article img',
-  ];
+  const NOISE_RE =
+    /(?:logo|favicon|avatar|gravatar|emoji|smilies|ads|iklan|banner|trakteer|saweria|ko-fi|kofi|patreon|discord|facebook|twitter|whatsapp|telegram|share|spinner|loading|placeholder|1x1|blank\.gif)/i;
 
   const pages = [];
   const seen = new Set();
 
-  for (const sel of selectors) {
-    const imgs = $(sel).toArray();
-    if (imgs.length >= 2) {
-      imgs.forEach((img) => {
-        const raw = pickImageAttr($(img));
-        const abs = resolveAbsoluteUrl(raw, url);
-        if (!abs || seen.has(abs) || /logo|icon|avatar|emoji|banner|discord|donate|kofi|patreon/i.test(abs)) {
-          return;
-        }
-        seen.add(abs);
-        pages.push({
-          index: pages.length,
-          url: proxyImageUrl(abs, url),
-          alt: `Halaman ${pages.length + 1}`,
+  const addPage = (rawUrl) => {
+    const abs = resolveAbsoluteUrl(rawUrl, url);
+    if (!abs || seen.has(abs) || NOISE_RE.test(abs)) return;
+    seen.add(abs);
+    pages.push({
+      index: pages.length,
+      url: proxyImageUrl(abs, url),
+      alt: `Halaman ${pages.length + 1}`,
+    });
+  };
+
+  // 1a. Themesia / MangaStream "images":[...] array inside script tags
+  const imagesArrayMatches = text.matchAll(/"images"\s*:\s*(\[\s*"https?:[^[\]]+?"\s*\])/gi);
+  for (const m of imagesArrayMatches) {
+    try {
+      const arr = JSON.parse(m[1]);
+      if (Array.isArray(arr) && arr.length >= 2) {
+        arr.forEach((u) => {
+          if (typeof u === 'string') addPage(u.replace(/\\\//g, '/'));
         });
-      });
-      if (pages.length > 0) break;
+        if (pages.length >= 2) return pages;
+      }
+    } catch {
+      // Ignore malformed JSON match
     }
   }
+
+  // 1b. Madara chapter_preloaded_images
+  const preloadedMatch = text.match(/chapter_preloaded_images\s*=\s*(\[[\s\S]*?\])/i);
+  if (preloadedMatch) {
+    try {
+      const arr = JSON.parse(preloadedMatch[1]);
+      if (Array.isArray(arr)) {
+        arr.forEach((item) => {
+          if (typeof item === 'string') addPage(item);
+          else if (item && typeof item.src === 'string') addPage(item.src);
+        });
+        if (pages.length >= 2) return pages;
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  const $ = cheerio.load(text);
+
+  const collectFromContainer = ($container) => {
+    $container.find('img').each((_i, img) => {
+      const raw = pickImageAttr($(img));
+      if (raw) addPage(raw);
+    });
+    // Also inspect <noscript> tags (common in WordPress lazy-load plugins)
+    $container.find('noscript').each((_i, ns) => {
+      const inner = $(ns).html() || $(ns).text() || '';
+      if (!inner.includes('<img')) return;
+      const $ns = cheerio.load(inner);
+      $ns('img').each((_j, img) => {
+        const raw = pickImageAttr($ns(img));
+        if (raw) addPage(raw);
+      });
+    });
+  };
+
+  // 2. Dedicated reader containers
+  const containerSelectors = [
+    '#Baca_Komik',
+    '#readerarea',
+    '.reader-area',
+    '#chimg',
+    '#chimg-auh',
+    '.reading-content',
+    '.chapter-content',
+    '.container-chapter-reader',
+    '.main-reading-area',
+    '.entry-content',
+    'article',
+  ];
+
+  for (const sel of containerSelectors) {
+    const $container = $(sel);
+    if ($container.length === 0) continue;
+    collectFromContainer($container);
+    if (pages.length >= 2) return pages;
+    pages.length = 0;
+    seen.clear();
+  }
+
+  // 3. Smart fallback: scan main content images in body excluding chrome/sidebars/related
+  const $body = $('body').clone();
+  $body.find('header, footer, nav, aside, .sidebar, #sidebar, .related, .comments, #comments, .widget').remove();
+  $body.find('img.ww, img.kl, img[data-src], img[data-lazy-src], img[src]').each((_i, img) => {
+    const raw = pickImageAttr($(img));
+    if (!raw) return;
+    if (/\.(?:jpe?g|png|webp|avif)(?:[?#].*)?$/i.test(raw) || /cdn|img|chapter|komik|manga|manhwa|uploads/i.test(raw)) {
+      addPage(raw);
+    }
+  });
 
   return pages;
 }
