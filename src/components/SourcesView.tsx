@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { FolderGit2, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import { fetchAndParseRepo } from '../sources/repoParser';
+import { FolderGit2, Globe, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { fetchAndParseRepo, normalizeRepoInputUrl } from '../sources/repoParser';
 import type { ComicRepoConfig, ComicSourceConfig } from '../types/comic';
 
 interface SourcesViewProps {
@@ -22,18 +22,8 @@ interface SourcesViewProps {
     importedSources?: Array<Omit<ComicSourceConfig, 'id'>>
   ) => void;
   onRemoveRepo: (repoId: string) => void;
+  onOpenWebUrl: (title: string, url: string) => void;
 }
-
-const SAMPLE_JSON_SCHEMA = `{
-  "name": "Repo Komik Saya",
-  "sources": [
-    {
-      "name": "Sumber Komik 1",
-      "baseUrl": "https://sumber.anda/catalog.json",
-      "language": "ID"
-    }
-  ]
-}`;
 
 export function SourcesView({
   sources,
@@ -47,8 +37,8 @@ export function SourcesView({
   onAddRepo,
   onUpdateRepo,
   onRemoveRepo,
+  onOpenWebUrl,
 }: SourcesViewProps) {
-  // Add Repo modal state
   const [repoModalOpen, setRepoModalOpen] = useState(false);
   const [repoUrl, setRepoUrl] = useState('');
   const [repoName, setRepoName] = useState('');
@@ -57,41 +47,39 @@ export function SourcesView({
   const [repoError, setRepoError] = useState('');
   const [syncingRepoId, setSyncingRepoId] = useState<string | null>(null);
 
-  // Add single JSON source modal state
   const [sourceModalOpen, setSourceModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [language, setLanguage] = useState('ID');
   const [description, setDescription] = useState('');
-  const [useProxy, setUseProxy] = useState(true);
   const [error, setError] = useState('');
 
   const handleAddRepoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedUrl = repoUrl.trim();
-    if (!trimmedUrl) {
-      setRepoError('Link repo komik wajib diisi.');
+    const normalized = normalizeRepoInputUrl(repoUrl);
+    if (!normalized) {
+      setRepoError('Tautan web komik atau link repo wajib diisi.');
       return;
     }
     try {
-      const parsed = new URL(trimmedUrl);
+      const parsed = new URL(normalized);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        setRepoError('URL repo harus dimulai dengan http:// atau https://');
+        setRepoError('URL harus berupa alamat web yang valid.');
         return;
       }
     } catch {
-      setRepoError('Format URL repo tidak valid.');
+      setRepoError('Format tautan web tidak valid. Contoh: https://komiku.id');
       return;
     }
 
     setRepoError('');
     setRepoLoading(true);
     try {
-      const parsed = await fetchAndParseRepo(trimmedUrl, repoName, repoUseProxy);
+      const parsed = await fetchAndParseRepo(normalized, repoName, repoUseProxy);
       onAddRepo(
         {
           name: parsed.repoName,
-          url: trimmedUrl,
+          url: parsed.normalizedUrl,
           useProxy: repoUseProxy,
           sourceCount: parsed.sources.length,
           lastSyncedAt: new Date().toLocaleTimeString('id-ID', {
@@ -141,31 +129,29 @@ export function SourcesView({
   const handleAddSourceSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = name.trim();
-    const trimmedUrl = baseUrl.trim();
-    if (!trimmedName || !trimmedUrl) {
-      setError('Nama sumber dan URL wajib diisi.');
+    const normalized = normalizeRepoInputUrl(baseUrl);
+    if (!trimmedName || !normalized) {
+      setError('Nama sumber dan tautan web wajib diisi.');
       return;
     }
     try {
-      const parsed = new URL(trimmedUrl);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        setError('URL harus dimulai dengan http:// atau https://');
-        return;
-      }
+      new URL(normalized);
     } catch {
       setError('Format URL tidak valid.');
       return;
     }
 
+    const isJson = /\.json(?:[?#].*)?$/i.test(normalized);
     onAddSource({
       name: trimmedName,
-      baseUrl: trimmedUrl,
-      kind: 'json-feed',
+      baseUrl: normalized,
+      kind: isJson ? 'json-feed' : 'web-site',
       language: language.trim() || 'ID',
       description:
-        description.trim() || 'Sumber katalog JSON eksternal yang ditambahkan pengguna.',
+        description.trim() ||
+        (isJson ? 'Sumber katalog JSON eksternal.' : `Web baca komik langsung (${normalized}).`),
       enabled: true,
-      useProxy,
+      useProxy: true,
     });
 
     setName('');
@@ -176,12 +162,12 @@ export function SourcesView({
   };
 
   return (
-    <section aria-label="Manajemen sumber dan repo komik">
+    <section aria-label="Manajemen sumber dan repo web komik">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Sumber Komik</h1>
+          <h1 className="page-title">Sumber &amp; Web Komik</h1>
           <p className="page-subtitle">
-            Tambahkan repo link komik atau kelola sumber katalog aktif yang tampil di dashboard.
+            Tempelkan tautan web baca komik atau repo JSON lewat <strong>Add Repo</strong> — baca langsung dari webnya atau jelajahi katalognya otomatis.
           </p>
         </div>
 
@@ -193,7 +179,7 @@ export function SourcesView({
             onClick={() => setRepoModalOpen(true)}
           >
             <FolderGit2 size={17} />
-            <span>Add Repo</span>
+            <span>Add Repo / Web</span>
           </button>
 
           <button
@@ -229,21 +215,23 @@ export function SourcesView({
         </div>
       )}
 
-      {/* Repo Section */}
+      {/* Repo / Web Komik Section */}
       <div className="section-bar" style={{ marginTop: 4 }}>
-        <h2 className="section-heading">Repositori Link Komik</h2>
-        <span className="section-meta">{repos.length} repo terpasang</span>
+        <h2 className="section-heading">Repo &amp; Web Baca Komik</h2>
+        <span className="section-meta">{repos.length} terpasang</span>
       </div>
 
       <div className="sources-layout" style={{ marginBottom: 28 }}>
         {repos.length === 0 ? (
           <div className="source-card glass-surface">
             <div className="source-main">
-              <div className="source-avatar">RP</div>
+              <div className="source-avatar">
+                <Globe size={20} />
+              </div>
               <div className="source-info">
-                <h3 className="source-name">Belum ada repo komik</h3>
+                <h3 className="source-name">Belum ada web komik atau repo</h3>
                 <p className="source-desc">
-                  Tempelkan link repo komik (format <code>index.min.json</code>, <code>repo.json</code>, atau link katalog sumber Anda) lewat tombol <strong>Add Repo</strong>.
+                  Ketuk <strong>Add Repo / Web</strong> lalu tempelkan tautan situs baca komik favorit Anda (mis. <code>https://komiku.id</code>) atau link repo JSON untuk langsung membacanya dari Koma.
                 </p>
               </div>
             </div>
@@ -254,7 +242,7 @@ export function SourcesView({
                 onClick={() => setRepoModalOpen(true)}
               >
                 <FolderGit2 size={15} />
-                <span>Add Repo</span>
+                <span>Add Repo / Web</span>
               </button>
             </div>
           </div>
@@ -262,20 +250,18 @@ export function SourcesView({
           repos.map((repo) => (
             <div key={repo.id} className="source-card glass-surface">
               <div className="source-main">
-                <div className="source-avatar">RP</div>
+                <div className="source-avatar">
+                  <Globe size={19} />
+                </div>
                 <div className="source-info">
                   <div className="source-title-row">
                     <h3 className="source-name">{repo.name}</h3>
                     <span
                       className={`source-tag ${repo.status === 'synced' ? '' : 'is-muted'}`}
                     >
-                      {repo.status === 'synced'
-                        ? `${repo.sourceCount} sumber`
-                        : 'Tersimpan'}
+                      {repo.sourceCount > 1 ? `${repo.sourceCount} sumber` : 'Terhubung'}
                     </span>
-                    <span className="source-tag is-muted">
-                      Sync {repo.lastSyncedAt}
-                    </span>
+                    <span className="source-tag is-muted">Sync {repo.lastSyncedAt}</span>
                   </div>
                   {repo.statusMessage && (
                     <p className="source-desc">{repo.statusMessage}</p>
@@ -285,6 +271,14 @@ export function SourcesView({
               </div>
 
               <div className="source-controls">
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  onClick={() => onOpenWebUrl(repo.name, repo.url)}
+                >
+                  <Globe size={14} />
+                  <span>Baca Web</span>
+                </button>
                 <button
                   type="button"
                   className="btn-glass btn-sm"
@@ -313,7 +307,7 @@ export function SourcesView({
 
       {/* Sources Section */}
       <div className="section-bar">
-        <h2 className="section-heading">Daftar Sumber</h2>
+        <h2 className="section-heading">Daftar Sumber Aktif</h2>
         <span className="section-meta">{sources.length} sumber</span>
       </div>
 
@@ -324,6 +318,7 @@ export function SourcesView({
             .slice(0, 2)
             .map((w) => w[0]?.toUpperCase() ?? '')
             .join('');
+          const isWeb = src.baseUrl.startsWith('http');
 
           return (
             <div key={src.id} className="source-card glass-surface">
@@ -346,6 +341,17 @@ export function SourcesView({
               </div>
 
               <div className="source-controls">
+                {isWeb && (
+                  <button
+                    type="button"
+                    className="btn-glass btn-sm"
+                    onClick={() => onOpenWebUrl(src.name, src.baseUrl)}
+                  >
+                    <Globe size={14} />
+                    <span>Buka</span>
+                  </button>
+                )}
+
                 {!src.builtin && (
                   <button
                     type="button"
@@ -369,23 +375,15 @@ export function SourcesView({
             </div>
           );
         })}
-
-        <div className="adapter-note glass-surface">
-          <h3>Format Repo yang Didukung</h3>
-          <p>
-            Tombol <strong>Add Repo</strong> otomatis membaca format <code>index.min.json</code> (gaya Tachiyomi/Mihon), katalog JSON langsung, atau repo Koma seperti contoh berikut:
-          </p>
-          <pre className="code-snippet">{SAMPLE_JSON_SCHEMA}</pre>
-        </div>
       </div>
 
-      {/* Add Repo Modal */}
+      {/* Add Repo / Web Komik Modal */}
       {repoModalOpen && (
         <div
           className="sheet-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Tambah repo link komik"
+          aria-label="Tambah repo atau tautan web baca komik"
           onClick={() => setRepoModalOpen(false)}
         >
           <div
@@ -395,7 +393,7 @@ export function SourcesView({
           >
             <div className="sheet-handle" />
             <div className="section-bar" style={{ marginBottom: 4 }}>
-              <h2 className="section-heading">Add Repo Komik</h2>
+              <h2 className="section-heading">Add Repo / Web Komik</h2>
               <button
                 type="button"
                 className="icon-pill-btn"
@@ -406,7 +404,7 @@ export function SourcesView({
               </button>
             </div>
             <p className="page-subtitle" style={{ marginTop: 0 }}>
-              Tempelkan URL repo link komik Anda (mis. <code>index.min.json</code>, <code>repo.json</code>, atau tautan daftar sumber).
+              Tempelkan <strong>tautan web baca komik</strong> (contoh: <code>komiku.id</code>, <code>mangadex.org</code>) atau link repo JSON (<code>index.min.json</code>). Koma akan langsung menghubungkannya agar bisa dibaca langsung &amp; menyinkronkan katalog otomatis.
             </p>
 
             <form className="form-stack" onSubmit={(e) => void handleAddRepoSubmit(e)}>
@@ -414,13 +412,14 @@ export function SourcesView({
 
               <div className="field-group">
                 <label className="field-label" htmlFor="input-repo-url">
-                  URL Repo Komik
+                  Tautan Web Baca Komik atau Link Repo
                 </label>
                 <input
                   id="input-repo-url"
                   className="text-field"
-                  type="url"
-                  placeholder="https://raw.githubusercontent.com/.../index.min.json"
+                  type="text"
+                  inputMode="url"
+                  placeholder="https://situs-komik-anda.com atau index.min.json"
                   value={repoUrl}
                   onChange={(e) => setRepoUrl(e.target.value)}
                   autoFocus
@@ -429,13 +428,13 @@ export function SourcesView({
 
               <div className="field-group">
                 <label className="field-label" htmlFor="input-repo-name">
-                  Nama Repo (Opsional)
+                  Nama Tampilan (Opsional)
                 </label>
                 <input
                   id="input-repo-name"
                   className="text-field"
                   type="text"
-                  placeholder="Otomatis dari nama repo atau domain"
+                  placeholder="Otomatis dari nama web / repo"
                   value={repoName}
                   onChange={(e) => setRepoName(e.target.value)}
                 />
@@ -450,7 +449,7 @@ export function SourcesView({
                 }}
               >
                 <span style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
-                  Gunakan proxy lokal saat sinkronisasi
+                  Sinkronisasi katalog komik otomatis
                 </span>
                 <button
                   type="button"
@@ -475,7 +474,7 @@ export function SourcesView({
                   className="btn-primary"
                   disabled={repoLoading}
                 >
-                  {repoLoading ? 'Menyinkronkan...' : 'Tambahkan Repo'}
+                  {repoLoading ? 'Menghubungkan...' : 'Tambahkan & Sinkronkan'}
                 </button>
               </div>
             </form>
@@ -499,7 +498,7 @@ export function SourcesView({
           >
             <div className="sheet-handle" />
             <div className="section-bar" style={{ marginBottom: 4 }}>
-              <h2 className="section-heading">Tambah Sumber JSON</h2>
+              <h2 className="section-heading">Tambah Sumber Web / JSON</h2>
               <button
                 type="button"
                 className="icon-pill-btn"
@@ -510,7 +509,7 @@ export function SourcesView({
               </button>
             </div>
             <p className="page-subtitle" style={{ marginTop: 0 }}>
-              Masukkan URL katalog JSON komik tunggal Anda.
+              Tambahkan tautan web baca komik atau feed JSON tunggal.
             </p>
 
             <form className="form-stack" onSubmit={handleAddSourceSubmit}>
@@ -524,7 +523,7 @@ export function SourcesView({
                   id="input-source-name"
                   className="text-field"
                   type="text"
-                  placeholder="Mis. Komik Pribadi / API Katalog"
+                  placeholder="Mis. Web Komik Favorit"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
@@ -532,13 +531,14 @@ export function SourcesView({
 
               <div className="field-group">
                 <label className="field-label" htmlFor="input-source-url">
-                  URL Feed JSON
+                  URL Web Komik / Feed JSON
                 </label>
                 <input
                   id="input-source-url"
                   className="text-field"
-                  type="url"
-                  placeholder="https://contoh.com/catalog.json"
+                  type="text"
+                  inputMode="url"
+                  placeholder="https://situs-komik.com"
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
                 />
@@ -566,29 +566,9 @@ export function SourcesView({
                   id="input-source-desc"
                   className="text-field"
                   type="text"
-                  placeholder="Sumber manhwa & manga terjemahan"
+                  placeholder="Web baca manga & manhwa favorit"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                />
-              </div>
-
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '6px 0',
-                }}
-              >
-                <span style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
-                  Gunakan proxy lokal (hindari CORS &amp; hotlink)
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={useProxy}
-                  className={`toggle-switch ${useProxy ? 'is-on' : ''}`}
-                  onClick={() => setUseProxy((p) => !p)}
                 />
               </div>
 

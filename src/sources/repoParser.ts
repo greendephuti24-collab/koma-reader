@@ -2,6 +2,7 @@ import type { ComicSourceConfig } from '../types/comic';
 
 export interface ParsedRepoResult {
   repoName: string;
+  normalizedUrl: string;
   status: 'synced' | 'saved';
   statusMessage: string;
   sources: Array<Omit<ComicSourceConfig, 'id'>>;
@@ -17,8 +18,12 @@ interface RawRepoSource {
   sources?: RawRepoSource[];
 }
 
-function normalizeGitHubRawUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
+export function normalizeRepoInputUrl(rawUrl: string): string {
+  let trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (!/^https?:\/\//i.test(trimmed)) {
+    trimmed = `https://${trimmed}`;
+  }
   const ghBlob = trimmed.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/(.+)$/i);
   if (ghBlob) {
     return `https://raw.githubusercontent.com/${ghBlob[1]}/${ghBlob[2]}/${ghBlob[3]}`;
@@ -29,10 +34,16 @@ function normalizeGitHubRawUrl(rawUrl: string): string {
 function deriveHostName(rawUrl: string): string {
   try {
     const u = new URL(rawUrl);
-    return u.hostname.replace(/^www\./, '');
+    const clean = u.hostname.replace(/^www\./, '');
+    const first = clean.split('.')[0] || clean;
+    return first.charAt(0).toUpperCase() + first.slice(1);
   } catch {
-    return 'Repo Komik';
+    return 'Web Komik';
   }
+}
+
+function looksLikeJsonRepo(url: string): boolean {
+  return /\.json(?:[?#].*)?$/i.test(url) || /raw\.githubusercontent\.com/i.test(url);
 }
 
 async function fetchRepoJsonSmart(url: string, useProxy: boolean): Promise<unknown> {
@@ -44,7 +55,7 @@ async function fetchRepoJsonSmart(url: string, useProxy: boolean): Promise<unkno
         return (await proxyRes.json()) as unknown;
       }
     } catch {
-      // Static hosting (e.g. GitHub Pages) has no /api proxy; fall back to direct fetch
+      // Static hosting fallback
     }
   }
   const directRes = await fetch(url);
@@ -55,22 +66,46 @@ async function fetchRepoJsonSmart(url: string, useProxy: boolean): Promise<unkno
 }
 
 /**
- * Fetches and parses a comic repo URL.
- * Works both with Koma's local proxy server and directly on static GitHub Pages.
+ * Accepts EITHER:
+ * 1) A direct comic reading website URL (e.g. https://komiku.id, https://mangadex.org)
+ *    -> registers it immediately as a live web-site source (auto-extracting catalog AND
+ *    enabling instant "Baca Langsung dari Web" inside Koma!)
+ * 2) A JSON repo URL (index.min.json, repo.json, or JSON catalog)
+ *    -> imports its sources automatically into the comic library.
  */
 export async function fetchAndParseRepo(
   rawUrl: string,
   customName: string,
   useProxy: boolean
 ): Promise<ParsedRepoResult> {
-  const normalizedUrl = normalizeGitHubRawUrl(rawUrl);
+  const normalizedUrl = normalizeRepoInputUrl(rawUrl);
   const fallbackName = customName.trim() || deriveHostName(normalizedUrl);
+
+  // Fast path: Direct comic reading website URL (not a .json repo)
+  if (!looksLikeJsonRepo(normalizedUrl)) {
+    return {
+      repoName: fallbackName,
+      normalizedUrl,
+      status: 'synced',
+      statusMessage: `Web komik "${fallbackName}" terhubung — siap dibaca langsung & menyinkronkan katalog otomatis.`,
+      sources: [
+        {
+          name: fallbackName,
+          kind: 'web-site',
+          baseUrl: normalizedUrl,
+          language: 'ID',
+          description: `Web baca komik langsung (${normalizedUrl}).`,
+          enabled: true,
+          useProxy,
+        },
+      ],
+    };
+  }
 
   try {
     const payload = await fetchRepoJsonSmart(normalizedUrl, useProxy);
     const extracted: Array<Omit<ComicSourceConfig, 'id'>> = [];
 
-    // Case A: Direct Koma JSON comic catalog { name, comics: [...] }
     if (
       payload &&
       typeof payload === 'object' &&
@@ -92,13 +127,13 @@ export async function fetchAndParseRepo(
       });
       return {
         repoName: catName,
+        normalizedUrl,
         status: 'synced',
-        statusMessage: `Tersinkronisasi (1 katalog JSON) — pustaka komik diperbarui otomatis.`,
+        statusMessage: 'Tersinkronisasi (1 katalog JSON) — pustaka komik diperbarui otomatis.',
         sources: extracted,
       };
     }
 
-    // Case B: Repo object { name, sources: [...] } or Tachiyomi/Mihon index.min.json array
     const entries: RawRepoSource[] = Array.isArray(payload)
       ? (payload as RawRepoSource[])
       : payload &&
@@ -118,16 +153,16 @@ export async function fetchAndParseRepo(
 
     const seenUrls = new Set<string>();
     const pushSource = (item: RawRepoSource) => {
-      const url = normalizeGitHubRawUrl(item.baseUrl || item.url || '');
+      const url = normalizeRepoInputUrl(item.baseUrl || item.url || '');
       const name = (item.name || '').trim();
       if (!url || !name || seenUrls.has(url)) return;
       seenUrls.add(url);
       extracted.push({
         name,
-        kind: url.endsWith('.json') ? 'json-feed' : 'custom-adapter',
+        kind: looksLikeJsonRepo(url) ? 'json-feed' : 'web-site',
         baseUrl: url,
         language: (item.language || item.lang || 'ID').toUpperCase(),
-        description: item.description || `Sumber dari repo ${detectedRepoName}.`,
+        description: item.description || `Web komik dari repo ${detectedRepoName}.`,
         enabled: true,
         useProxy,
       });
@@ -145,6 +180,7 @@ export async function fetchAndParseRepo(
     if (extracted.length > 0) {
       return {
         repoName: detectedRepoName,
+        normalizedUrl,
         status: 'synced',
         statusMessage: `Berhasil memuat ${extracted.length} sumber — pustaka komik diperbarui otomatis.`,
         sources: extracted,
@@ -153,15 +189,16 @@ export async function fetchAndParseRepo(
 
     return {
       repoName: detectedRepoName,
+      normalizedUrl,
       status: 'synced',
-      statusMessage: 'Link sumber terhubung — pustaka komik diperbarui otomatis.',
+      statusMessage: `Web komik "${detectedRepoName}" terhubung — siap dibaca langsung.`,
       sources: [
         {
           name: detectedRepoName,
-          kind: 'custom-adapter',
+          kind: 'web-site',
           baseUrl: normalizedUrl,
           language: 'ID',
-          description: `Sumber langsung dari ${detectedRepoName}.`,
+          description: `Web baca komik langsung (${normalizedUrl}).`,
           enabled: true,
           useProxy,
         },
@@ -170,15 +207,16 @@ export async function fetchAndParseRepo(
   } catch {
     return {
       repoName: fallbackName,
+      normalizedUrl,
       status: 'synced',
-      statusMessage: 'Link situs/repo ditambahkan — mencoba memuat katalog komik otomatis.',
+      statusMessage: `Web komik "${fallbackName}" ditambahkan — siap dibaca langsung dari web.`,
       sources: [
         {
           name: fallbackName,
-          kind: 'custom-adapter',
+          kind: 'web-site',
           baseUrl: normalizedUrl,
           language: 'ID',
-          description: `Sumber langsung dari ${fallbackName}.`,
+          description: `Web baca komik langsung (${normalizedUrl}).`,
           enabled: true,
           useProxy,
         },

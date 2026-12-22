@@ -1,7 +1,7 @@
 export type AppTheme = 'obsidian' | 'sepia' | 'daylight';
 export type ReadingMode = 'webtoon' | 'paged';
 export type ComicStatus = 'ongoing' | 'completed' | 'hiatus';
-export type SourceKind = 'local-demo' | 'json-feed' | 'custom-adapter';
+export type SourceKind = 'local-demo' | 'json-feed' | 'web-site' | 'custom-adapter';
 
 export interface ComicPage {
   index: number;

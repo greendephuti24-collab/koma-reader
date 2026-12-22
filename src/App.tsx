@@ -3,6 +3,7 @@ import {
   BookMarked,
   BookOpen,
   Compass,
+  Globe,
   Home,
   Layers,
   Moon,
@@ -15,6 +16,7 @@ import { ComicCard } from './components/ComicCard';
 import { ComicDetailSheet } from './components/ComicDetailSheet';
 import { ComicReader } from './components/ComicReader';
 import { SourcesView } from './components/SourcesView';
+import { WebComicViewer } from './components/WebComicViewer';
 import { loadCatalogFromSources, loadChapterPages, loadComicDetail } from './sources/registry';
 import { useKomaStore } from './store/useKomaStore';
 import {
@@ -67,6 +69,7 @@ export default function App() {
 
   const [detailComic, setDetailComic] = useState<ComicItem | null>(null);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
+  const [webViewer, setWebViewer] = useState<{ title: string; url: string } | null>(null);
   const [readerState, setReaderState] = useState<{
     comic: ComicItem;
     chapter: Chapter;
@@ -74,6 +77,17 @@ export default function App() {
     loading: boolean;
     initialPage: number;
   } | null>(null);
+
+  const openWebUrl = useCallback((title: string, url: string) => {
+    setDetailComic(null);
+    setReaderState(null);
+    setWebViewer({ title, url });
+  }, []);
+
+  const activeWebSources = useMemo(
+    () => sources.filter((s) => s.enabled && s.baseUrl.startsWith('http')),
+    [sources]
+  );
 
   const handleSelectComic = useCallback(async (comic: ComicItem) => {
     setDetailComic(comic);
@@ -409,6 +423,30 @@ export default function App() {
                 </section>
               )}
 
+              {/* Connected Web Comic Sites Quick-Launch Bar */}
+              {activeWebSources.length > 0 && (
+                <section aria-label="Web komik baca langsung" style={{ marginBottom: 24 }}>
+                  <div className="section-bar" style={{ marginBottom: 10 }}>
+                    <h2 className="section-heading">Web Komik Anda</h2>
+                    <span className="section-meta">Ketuk untuk baca langsung</span>
+                  </div>
+                  <div className="chips-scroll" style={{ paddingBottom: 6 }}>
+                    {activeWebSources.map((src) => (
+                      <button
+                        key={src.id}
+                        type="button"
+                        className="btn-glass btn-sm"
+                        style={{ flexShrink: 0 }}
+                        onClick={() => openWebUrl(src.name, src.baseUrl)}
+                      >
+                        <Globe size={15} style={{ color: 'var(--accent)' }} />
+                        <span>{src.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
               {/* Genre Swipe Chips */}
               <div className="section-bar">
                 <h2 className="section-heading">Katalog Terbaru</h2>
@@ -686,6 +724,7 @@ export default function App() {
               onAddRepo={addRepo}
               onUpdateRepo={updateRepo}
               onRemoveRepo={removeRepo}
+              onOpenWebUrl={openWebUrl}
             />
           )}
         </main>
@@ -731,6 +770,7 @@ export default function App() {
         onReadChapter={(comic, chapter, startPage) =>
           void openChapter(comic, chapter, startPage)
         }
+        onOpenWebUrl={openWebUrl}
       />
 
       {/* Fullscreen Immersive Eye-Care Comic Reader */}
@@ -748,6 +788,17 @@ export default function App() {
             void openChapter(readerState.comic, nextChapter, 0)
           }
           onClose={() => setReaderState(null)}
+        />
+      )}
+
+      {/* Direct Web Comic Reader ("Baca Langsung dari Web") */}
+      {webViewer && (
+        <WebComicViewer
+          title={webViewer.title}
+          initialUrl={webViewer.url}
+          settings={settings}
+          onUpdateSettings={updateSettings}
+          onClose={() => setWebViewer(null)}
         />
       )}
     </div>
