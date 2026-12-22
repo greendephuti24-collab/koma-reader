@@ -41,6 +41,144 @@ function normalizeStatus(status?: string): ComicStatus {
   return 'ongoing';
 }
 
+function wrapStaticImg(imgUrl: string): string {
+  if (!imgUrl || imgUrl.startsWith('/') || imgUrl.startsWith('./') || imgUrl.startsWith('data:')) {
+    return imgUrl;
+  }
+  return `https://wsrv.nl/?url=${encodeURIComponent(imgUrl)}&we`;
+}
+
+function isMangaDexUrl(url: string): boolean {
+  return /(?:^https?:\/\/)?(?:www\.|api\.)?mangadex\.org/i.test(url);
+}
+
+/**
+ * Native MangaDex API extractor (Indonesian + English chapters, covers, and pages).
+ */
+async function fetchMangaDexCatalog(config: ComicSourceConfig): Promise<ComicItem[]> {
+  const apiUrl =
+    'https://api.mangadex.org/manga?limit=24&includes[]=cover_art&includes[]=author&order[latestUploadedChapter]=desc&contentRating[]=safe&contentRating[]=suggestive&availableTranslatedLanguage[]=id&availableTranslatedLanguage[]=en';
+
+  const res = await fetch(apiUrl);
+  if (!res.ok) throw new Error(`MangaDex API mengembalikan HTTP ${res.status}`);
+  const payload = (await res.json()) as {
+    data?: Array<{
+      id: string;
+      attributes: {
+        title: Record<string, string>;
+        description: Record<string, string>;
+        status?: string;
+        lastChapter?: string;
+        updatedAt?: string;
+        tags?: Array<{ attributes?: { name?: Record<string, string> } }>;
+      };
+      relationships?: Array<{
+        type: string;
+        attributes?: { fileName?: string; name?: string };
+      }>;
+    }>;
+  };
+
+  return (payload.data ?? []).map((manga) => {
+    const attr = manga.attributes;
+    const title =
+      attr.title.id ||
+      attr.title.en ||
+      Object.values(attr.title)[0] ||
+      'Tanpa Judul';
+    const synopsis =
+      attr.description.id ||
+      attr.description.en ||
+      Object.values(attr.description)[0] ||
+      'Sinopsis belum tersedia.';
+    const coverRel = manga.relationships?.find((r) => r.type === 'cover_art');
+    const authorRel = manga.relationships?.find((r) => r.type === 'author');
+    const fileName = coverRel?.attributes?.fileName;
+    const rawCover = fileName
+      ? `https://uploads.mangadex.org/covers/${manga.id}/${fileName}.512.jpg`
+      : '';
+    const genres = (attr.tags ?? [])
+      .map((t) => t.attributes?.name?.en)
+      .filter((x): x is string => Boolean(x))
+      .slice(0, 4);
+
+    return {
+      id: manga.id,
+      sourceId: config.id,
+      sourceName: config.name,
+      title,
+      author: authorRel?.attributes?.name || 'MangaDex',
+      cover: rawCover ? wrapStaticImg(rawCover) : './favicon.svg',
+      status: normalizeStatus(attr.status),
+      genres: genres.length > 0 ? genres : ['Manga'],
+      synopsis,
+      updatedAt: attr.updatedAt ? attr.updatedAt.slice(0, 10) : 'Terbaru',
+      latestChapterNumber: Number(attr.lastChapter) || 1,
+      chapters: [],
+      url: `mangadex://manga/${manga.id}`,
+      detailLoaded: false,
+    };
+  });
+}
+
+async function fetchMangaDexChapters(mangaId: string): Promise<Chapter[]> {
+  const url = `https://api.mangadex.org/manga/${mangaId}/feed?limit=80&translatedLanguage[]=id&translatedLanguage[]=en&order[chapter]=desc&contentRating[]=safe&contentRating[]=suggestive`;
+  const res = await fetch(url);
+  if (!res.ok) return [];
+  const payload = (await res.json()) as {
+    data?: Array<{
+      id: string;
+      attributes: {
+        chapter?: string;
+        title?: string;
+        translatedLanguage?: string;
+        publishAt?: string;
+        pages?: number;
+      };
+    }>;
+  };
+
+  return (payload.data ?? [])
+    .filter((ch) => (ch.attributes.pages ?? 0) > 0)
+    .map((ch, idx) => {
+      const num = Number(ch.attributes.chapter) || idx + 1;
+      const lang = (ch.attributes.translatedLanguage || 'en').toUpperCase();
+      const chTitle = ch.attributes.title
+        ? `${ch.attributes.title} [${lang}]`
+        : `Bab ${ch.attributes.chapter || num} [${lang}]`;
+      return {
+        id: ch.id,
+        number: num,
+        title: chTitle,
+        publishedAt: ch.attributes.publishAt ? ch.attributes.publishAt.slice(0, 10) : 'Tersedia',
+        pageCount: ch.attributes.pages ?? 0,
+        url: `mangadex://chapter/${ch.id}`,
+      };
+    });
+}
+
+async function fetchMangaDexPages(chapterId: string): Promise<ComicPage[]> {
+  const res = await fetch(`https://api.mangadex.org/at-home/server/${chapterId}`);
+  if (!res.ok) return [];
+  const payload = (await res.json()) as {
+    baseUrl?: string;
+    chapter?: { hash?: string; dataSaver?: string[]; data?: string[] };
+  };
+  const baseUrl = payload.baseUrl;
+  const hash = payload.chapter?.hash;
+  const files = payload.chapter?.dataSaver?.length
+    ? payload.chapter.dataSaver
+    : payload.chapter?.data ?? [];
+  const mode = payload.chapter?.dataSaver?.length ? 'data-saver' : 'data';
+
+  if (!baseUrl || !hash) return [];
+  return files.map((file, idx) => ({
+    index: idx,
+    url: `${baseUrl}/${mode}/${hash}/${file}`,
+    alt: `Halaman ${idx + 1}`,
+  }));
+}
+
 function mapDirectJsonCatalog(
   payload: unknown,
   config: ComicSourceConfig
@@ -58,7 +196,7 @@ function mapDirectJsonCatalog(
     .map((item, idx) => {
       const comicId = item.id || `item-${idx + 1}`;
       const chapters: Chapter[] = (item.chapters ?? []).map((ch, cIdx) => {
-        const pages = ch.pages ?? [];
+        const pages = (ch.pages ?? []).map(wrapStaticImg);
         return {
           id: ch.id || `${comicId}-ch-${ch.number ?? cIdx + 1}`,
           number: typeof ch.number === 'number' ? ch.number : cIdx + 1,
@@ -76,7 +214,7 @@ function mapDirectJsonCatalog(
         sourceName: config.name,
         title: item.title || item.name || 'Tanpa Judul',
         author: item.author || config.name,
-        cover: item.cover || './assets/covers/senja-kyoto.jpg',
+        cover: item.cover ? wrapStaticImg(item.cover) : './favicon.svg',
         status: normalizeStatus(item.status),
         genres:
           Array.isArray(item.genres) && item.genres.length > 0 ? item.genres : ['Komik'],
@@ -90,58 +228,31 @@ function mapDirectJsonCatalog(
     });
 }
 
-function createWebPortalFallbackCard(config: ComicSourceConfig): ComicItem {
-  let host = config.baseUrl;
-  try {
-    host = new URL(config.baseUrl).hostname.replace(/^www\./, '');
-  } catch {
-    // Keep baseUrl
-  }
-
-  return {
-    id: `portal-${config.id}`,
-    sourceId: config.id,
-    sourceName: config.name,
-    title: config.name,
-    author: host,
-    cover: './assets/covers/menara-kabut.jpg',
-    status: 'ongoing',
-    genres: ['Web Komik'],
-    synopsis: `Buka dan baca komik langsung dari ${config.baseUrl} di dalam Koma dengan filter kenyamanan mata.`,
-    updatedAt: 'Baca Langsung',
-    latestChapterNumber: 1,
-    chapters: [],
-    url: config.baseUrl,
-    detailLoaded: true,
-    isWebPortal: true,
-  };
-}
-
 /**
  * Races multiple public CORS bridges in parallel with a tight timeout
- * so static GitHub Pages loads external comic websites quickly.
+ * to extract raw HTML/JSON from comic websites on static GitHub Pages.
  */
 async function fetchTextViaCorsBridge(targetUrl: string): Promise<string | null> {
   const bridges: Array<() => Promise<string>> = [
     async () => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6500);
+      const timer = setTimeout(() => controller.abort(), 7000);
       try {
         const res = await fetch(
-          `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+          `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`,
           { signal: controller.signal }
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const text = await res.text();
-        if (!text || text.length < 100) throw new Error('Empty');
-        return text;
+        const json = (await res.json()) as { contents?: string };
+        if (!json.contents || json.contents.length < 100) throw new Error('Empty');
+        return json.contents;
       } finally {
         clearTimeout(timer);
       }
     },
     async () => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6500);
+      const timer = setTimeout(() => controller.abort(), 7000);
       try {
         const res = await fetch(
           `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`,
@@ -157,7 +268,7 @@ async function fetchTextViaCorsBridge(targetUrl: string): Promise<string | null>
     },
     async () => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6500);
+      const timer = setTimeout(() => controller.abort(), 7000);
       try {
         const res = await fetch(
           `https://corsproxy.io/?url=${encodeURIComponent(targetUrl)}`,
@@ -181,17 +292,18 @@ async function fetchTextViaCorsBridge(targetUrl: string): Promise<string | null>
 }
 
 /**
- * Universal adapter:
- * 1) Uses Koma backend /api/source/* when running with server/index.mjs
- * 2) Uses direct fetch for CORS-enabled JSON feeds / raw GitHub repos
- * 3) Races browser CORS bridges + DOMParser HTML comic scraper on GitHub Pages
- * 4) Always falls back to a Direct Web Portal card for added websites so they
- *    NEVER disappear from Beranda / Pustaka even if the site blocks scraping.
+ * Pure native comic extractor — NEVER shows original website UI or iframes.
+ * Only extracts comics, covers, chapters, and pages into Koma's own UI.
  */
 export function createUniversalAdapter(config: ComicSourceConfig): ComicSourceAdapter {
   return {
     config,
     async getCatalog(): Promise<ComicItem[]> {
+      // 0. Native MangaDex API
+      if (isMangaDexUrl(config.baseUrl)) {
+        return fetchMangaDexCatalog(config);
+      }
+
       // 1. Try Koma backend universal scraper/proxy if running
       try {
         const params = new URLSearchParams({
@@ -211,7 +323,7 @@ export function createUniversalAdapter(config: ComicSourceConfig): ComicSourceAd
         // Static hosting fallback below
       }
 
-      // 2. Try direct JSON fetch (works for raw.githubusercontent.com & CORS JSON APIs)
+      // 2. Direct JSON fetch (raw GitHub repos & CORS JSON feeds)
       if (config.kind === 'json-feed' || config.baseUrl.endsWith('.json')) {
         try {
           const directRes = await fetch(config.baseUrl);
@@ -225,35 +337,40 @@ export function createUniversalAdapter(config: ComicSourceConfig): ComicSourceAd
         }
       }
 
-      // 3. Static GitHub Pages fallback: fetch website HTML via parallel CORS bridges & parse in browser
+      // 3. Static GitHub Pages HTML/JSON extraction via parallel CORS bridges
       const text = await fetchTextViaCorsBridge(config.baseUrl);
-      if (text) {
-        const trimmed = text.trim();
-        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-          try {
-            const parsed = JSON.parse(trimmed) as unknown;
-            const jsonComics = mapDirectJsonCatalog(parsed, config);
-            if (jsonComics.length > 0) return jsonComics;
-          } catch {
-            // Fall through to HTML parsing
-          }
-        }
+      if (!text) {
+        throw new Error(
+          `Situs "${config.name}" memblokir penarikan katalog langsung dari browser (CORS/Cloudflare).`
+        );
+      }
 
-        const htmlComics = parseHtmlCatalogClient(text, config.baseUrl, config.id, config.name);
-        if (htmlComics.length > 0) {
-          return htmlComics;
+      const trimmed = text.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed) as unknown;
+          const jsonComics = mapDirectJsonCatalog(parsed, config);
+          if (jsonComics.length > 0) return jsonComics;
+        } catch {
+          // Fall through to HTML parsing
         }
       }
 
-      // 4. Guaranteed Direct Web Portal card so the user's added site ALWAYS appears in Beranda & Pustaka
-      if (config.baseUrl.startsWith('http')) {
-        return [createWebPortalFallbackCard(config)];
+      const htmlComics = parseHtmlCatalogClient(text, config.baseUrl, config.id, config.name);
+      if (htmlComics.length === 0) {
+        throw new Error(
+          `Tidak ditemukan daftar komik yang bisa diekstrak dari "${config.name}" (kemungkinan dilindungi Cloudflare atau butuh adapter khusus).`
+        );
       }
-
-      return [];
+      return htmlComics;
     },
 
     async getChapterPages(_comic: ComicItem, chapter: Chapter): Promise<ComicPage[]> {
+      if (chapter.url?.startsWith('mangadex://chapter/')) {
+        const chapterId = chapter.url.replace('mangadex://chapter/', '');
+        return fetchMangaDexPages(chapterId);
+      }
+
       if (chapter.pages && chapter.pages.length > 0) {
         return chapter.pages.map((url, index) => ({
           index,
@@ -284,6 +401,20 @@ export function createUniversalAdapter(config: ComicSourceConfig): ComicSourceAd
 
 export async function fetchComicDetailFromUrl(comic: ComicItem): Promise<ComicItem> {
   if (comic.detailLoaded || !comic.url) return comic;
+
+  if (comic.url.startsWith('mangadex://manga/')) {
+    const mangaId = comic.url.replace('mangadex://manga/', '');
+    const chapters = await fetchMangaDexChapters(mangaId);
+    return {
+      ...comic,
+      chapters,
+      latestChapterNumber: chapters.reduce(
+        (m, c) => Math.max(m, c.number),
+        comic.latestChapterNumber
+      ),
+      detailLoaded: true,
+    };
+  }
 
   try {
     const params = new URLSearchParams({ url: comic.url });

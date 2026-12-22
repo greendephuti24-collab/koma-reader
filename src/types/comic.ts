@@ -34,7 +34,6 @@ export interface ComicItem {
   chapters: Chapter[];
   url?: string;
   detailLoaded?: boolean;
-  isWebPortal?: boolean;
 }
 
 export interface ComicSourceConfig {

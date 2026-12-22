@@ -24,22 +24,6 @@ const DEFAULT_SETTINGS: ReaderSettings = {
   fitComfortable: true,
 };
 
-const INITIAL_PROGRESS: Record<string, ReadingProgress> = {
-  'koma-kurasi::senja-di-gang-kyoto': {
-    comicKey: 'koma-kurasi::senja-di-gang-kyoto',
-    sourceId: 'koma-kurasi',
-    comicId: 'senja-di-gang-kyoto',
-    title: 'Senja di Gang Kyoto',
-    cover: './assets/covers/senja-kyoto.jpg',
-    chapterId: 'kyoto-ch-14',
-    chapterNumber: 14,
-    chapterTitle: 'Lentera Setelah Gerimis',
-    pageIndex: 1,
-    totalPages: 3,
-    updatedAt: new Date().toISOString(),
-  },
-};
-
 function readStorage<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key);
@@ -52,20 +36,26 @@ function readStorage<T>(key: string, fallback: T): T {
 
 export function useKomaStore() {
   const [sources, setSources] = useState<ComicSourceConfig[]>(() =>
-    readStorage(STORAGE_KEYS.sources, DEFAULT_SOURCES)
+    readStorage<ComicSourceConfig[]>(STORAGE_KEYS.sources, DEFAULT_SOURCES).filter(
+      (s) => s.id !== 'koma-kurasi' && s.kind !== 'local-demo'
+    )
   );
   const [repos, setRepos] = useState<ComicRepoConfig[]>(() =>
     readStorage(STORAGE_KEYS.repos, [])
   );
   const [bookmarks, setBookmarks] = useState<string[]>(() =>
-    readStorage(STORAGE_KEYS.bookmarks, [
-      'koma-kurasi::senja-di-gang-kyoto',
-      'koma-kurasi::kedai-tengah-malam',
-    ])
+    readStorage<string[]>(STORAGE_KEYS.bookmarks, []).filter(
+      (k) => !k.startsWith('koma-kurasi::')
+    )
   );
-  const [progressMap, setProgressMap] = useState<Record<string, ReadingProgress>>(() =>
-    readStorage(STORAGE_KEYS.progress, INITIAL_PROGRESS)
-  );
+  const [progressMap, setProgressMap] = useState<Record<string, ReadingProgress>>(() => {
+    const raw = readStorage<Record<string, ReadingProgress>>(STORAGE_KEYS.progress, {});
+    const cleaned: Record<string, ReadingProgress> = {};
+    Object.entries(raw).forEach(([k, v]) => {
+      if (!k.startsWith('koma-kurasi::')) cleaned[k] = v;
+    });
+    return cleaned;
+  });
   const [settings, setSettings] = useState<ReaderSettings>(() =>
     readStorage(STORAGE_KEYS.settings, DEFAULT_SETTINGS)
   );

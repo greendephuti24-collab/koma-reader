@@ -13,7 +13,7 @@ function resolveAbs(href: string | null | undefined, baseUrl: string): string {
 
 function pickImgSrc(img: Element | null): string {
   if (!img) return '';
-  const attrs = ['data-src', 'data-lazy-src', 'data-original', 'data-cfsrc', 'src'];
+  const attrs = ['data-src', 'data-lazy-src', 'data-original', 'data-cfsrc', 'data-litespeed-src', 'src'];
   for (const attr of attrs) {
     const val = img.getAttribute(attr);
     if (val && !val.startsWith('data:image/svg') && !val.startsWith('data:image/gif')) {
@@ -21,6 +21,13 @@ function pickImgSrc(img: Element | null): string {
     }
   }
   return '';
+}
+
+function wrapStaticImage(imgUrl: string): string {
+  if (!imgUrl || imgUrl.startsWith('/') || imgUrl.startsWith('./') || imgUrl.startsWith('data:')) {
+    return imgUrl;
+  }
+  return `https://wsrv.nl/?url=${encodeURIComponent(imgUrl)}&we`;
 }
 
 function extractChapNum(text: string, fallback: number): number {
@@ -31,8 +38,10 @@ function extractChapNum(text: string, fallback: number): number {
 }
 
 /**
- * Pure browser DOMParser extractor for HTML comic reading websites
- * (Madara, MangaStream, Komiku, Komikcast, WP-Manga, generic grids).
+ * Pure browser DOMParser extractor for Indonesian & international HTML comic websites:
+ * - Komiku (.ls4, .ls2, .bge, #Daftar_Chapter, #Baca_Komik)
+ * - Themesia / MangaStream / ManhwaLand / Komikcast / Westmanga (.bs .bsx, .utao .uta, #chapterlist, ts_reader.run)
+ * - Madara / WP-Manga (.page-item-detail, .wp-manga-chapter, .reading-content)
  */
 export function parseHtmlCatalogClient(
   html: string,
@@ -46,9 +55,12 @@ export function parseHtmlCatalogClient(
   const seenHref = new Set<string>();
 
   const cardSelectors = [
+    '.ls4',
+    '.ls2',
+    '.bge',
+    '.listupd .bs .bsx',
     '.bs .bsx',
     '.utao .uta',
-    '.bge',
     '.page-item-detail',
     '.list-update_item',
     '.manga-item',
@@ -60,7 +72,8 @@ export function parseHtmlCatalogClient(
   const collect = (nodes: Element[]) => {
     for (const node of nodes) {
       if (candidates.length >= 36) break;
-      const link = node.querySelector('a[href]');
+      const link =
+        node.querySelector('.ls4j h3 a[href], .ls2j h3 a[href], .kan a[href], a[href]');
       const href = resolveAbs(link?.getAttribute('href'), baseUrl);
       if (!href || seenHref.has(href)) continue;
 
@@ -68,7 +81,9 @@ export function parseHtmlCatalogClient(
       const coverAbs = resolveAbs(pickImgSrc(img), baseUrl);
       if (!coverAbs || /logo|icon|avatar|banner|ads/i.test(coverAbs)) continue;
 
-      const titleEl = node.querySelector('.tt, .title, h2, h3, h4, .post-title, .kan h3');
+      const titleEl = node.querySelector(
+        '.tt, .title, .ls4j h3, .ls2j h3, .kan h3, h2, h3, h4, .post-title'
+      );
       const title =
         titleEl?.textContent?.replace(/\s+/g, ' ').trim() ||
         link?.getAttribute('title')?.trim() ||
@@ -77,8 +92,10 @@ export function parseHtmlCatalogClient(
       if (!title || title.length < 2) continue;
 
       const chapText =
-        node.querySelector('.epxs, .chapter, .ch, .latest-chap, .new1, .ep')?.textContent?.trim() ||
-        '';
+        node
+          .querySelector('.ls24, .epxs, .chapter, .ch, .latest-chap, .new1, .ep, .ls4s')
+          ?.textContent?.replace(/\s+/g, ' ')
+          .trim() || '';
 
       seenHref.add(href);
       candidates.push({
@@ -90,10 +107,10 @@ export function parseHtmlCatalogClient(
         sourceName,
         title,
         author: sourceName,
-        cover: coverAbs,
+        cover: wrapStaticImage(coverAbs),
         status: /tamat|completed|end/i.test(node.textContent || '') ? 'completed' : 'ongoing',
-        genres: ['Web Komik'],
-        synopsis: `Dari ${sourceName}. Ketuk untuk memuat daftar bab atau baca langsung di web.`,
+        genres: ['Komik'],
+        synopsis: 'Ketuk untuk memuat sinopsis dan daftar bab.',
         updatedAt: chapText || 'Terbaru',
         latestChapterNumber: extractChapNum(chapText, 1),
         chapters: [],
@@ -149,10 +166,10 @@ export function parseHtmlCatalogClient(
         sourceName,
         title,
         author: sourceName,
-        cover: coverAbs,
+        cover: wrapStaticImage(coverAbs),
         status: 'ongoing',
-        genres: ['Web Komik'],
-        synopsis: `Dari ${sourceName}. Ketuk untuk memuat daftar bab atau baca langsung di web.`,
+        genres: ['Komik'],
+        synopsis: 'Ketuk untuk memuat sinopsis dan daftar bab.',
         updatedAt: 'Terbaru',
         latestChapterNumber: 1,
         chapters: [],
@@ -182,7 +199,7 @@ export function parseHtmlDetailClient(
 
   const genres: string[] = [];
   doc
-    .querySelectorAll('.mgen a, .genres-content a, .genre-info a, .genre a, a[rel="tag"]')
+    .querySelectorAll('.mgen a, .genres-content a, .genre-info a, .genre li a, .genre a, a[rel="tag"]')
     .forEach((el) => {
       const g = el.textContent?.trim() || '';
       if (g && g.length < 28 && !genres.includes(g)) genres.push(g);
@@ -191,8 +208,9 @@ export function parseHtmlDetailClient(
   const chapters: Chapter[] = [];
   const seenCh = new Set<string>();
   const selectors = [
-    '#chapterlist li a[href]',
+    '#Daftar_Chapter td.judulseries a[href]',
     '#Daftar_Chapter a[href]',
+    '#chapterlist li a[href]',
     '.wp-manga-chapter a[href]',
     '.eplister li a[href]',
     '.clstyle li a[href]',
@@ -251,11 +269,35 @@ export function parseHtmlDetailClient(
 }
 
 export function parseHtmlPagesClient(html: string, baseUrl: string): ComicPage[] {
+  // 1. Themesia / MangaStream inline JSON script: ts_reader.run({...})
+  const tsMatch = html.match(/ts_reader\.run\(\s*(\{[\s\S]*?\})\s*\)/);
+  if (tsMatch) {
+    try {
+      const data = JSON.parse(tsMatch[1]) as {
+        sources?: Array<{ images?: string[] }>;
+      };
+      const imgs = data.sources?.[0]?.images ?? [];
+      if (imgs.length > 0) {
+        return imgs
+          .map((u) => resolveAbs(u, baseUrl))
+          .filter(Boolean)
+          .map((abs, idx) => ({
+            index: idx,
+            url: wrapStaticImage(abs),
+            alt: `Halaman ${idx + 1}`,
+          }));
+      }
+    } catch {
+      // Fall through to DOM image scan
+    }
+  }
+
+  // 2. DOM image scan (Komiku #Baca_Komik, Madara .reading-content, MangaStream #readerarea)
   const parser = new DOMParser();
   const doc = parser.parseFromString(html, 'text/html');
   const selectors = [
-    '#readerarea img',
     '#Baca_Komik img',
+    '#readerarea img',
     '.reading-content img',
     '.chapter-content img',
     '.container-chapter-reader img',
@@ -281,7 +323,7 @@ export function parseHtmlPagesClient(html: string, baseUrl: string): ComicPage[]
         seen.add(abs);
         pages.push({
           index: pages.length,
-          url: abs,
+          url: wrapStaticImage(abs),
           alt: `Halaman ${pages.length + 1}`,
         });
       }

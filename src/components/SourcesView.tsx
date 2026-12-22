@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FolderGit2, Globe, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { FolderGit2, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { fetchAndParseRepo, normalizeRepoInputUrl } from '../sources/repoParser';
 import type { ComicRepoConfig, ComicSourceConfig } from '../types/comic';
 
@@ -22,7 +22,6 @@ interface SourcesViewProps {
     importedSources?: Array<Omit<ComicSourceConfig, 'id'>>
   ) => void;
   onRemoveRepo: (repoId: string) => void;
-  onOpenWebUrl: (title: string, url: string) => void;
 }
 
 export function SourcesView({
@@ -37,12 +36,10 @@ export function SourcesView({
   onAddRepo,
   onUpdateRepo,
   onRemoveRepo,
-  onOpenWebUrl,
 }: SourcesViewProps) {
   const [repoModalOpen, setRepoModalOpen] = useState(false);
   const [repoUrl, setRepoUrl] = useState('');
   const [repoName, setRepoName] = useState('');
-  const [repoUseProxy, setRepoUseProxy] = useState(true);
   const [repoLoading, setRepoLoading] = useState(false);
   const [repoError, setRepoError] = useState('');
   const [syncingRepoId, setSyncingRepoId] = useState<string | null>(null);
@@ -68,19 +65,19 @@ export function SourcesView({
         return;
       }
     } catch {
-      setRepoError('Format tautan web tidak valid. Contoh: https://komiku.id');
+      setRepoError('Format tautan web tidak valid. Contoh: https://mangadex.org');
       return;
     }
 
     setRepoError('');
     setRepoLoading(true);
     try {
-      const parsed = await fetchAndParseRepo(normalized, repoName, repoUseProxy);
+      const parsed = await fetchAndParseRepo(normalized, repoName, true);
       onAddRepo(
         {
           name: parsed.repoName,
           url: parsed.normalizedUrl,
-          useProxy: repoUseProxy,
+          useProxy: true,
           sourceCount: parsed.sources.length,
           lastSyncedAt: new Date().toLocaleTimeString('id-ID', {
             hour: '2-digit',
@@ -102,11 +99,7 @@ export function SourcesView({
   const handleSyncRepo = async (repo: ComicRepoConfig) => {
     setSyncingRepoId(repo.id);
     try {
-      const parsed = await fetchAndParseRepo(
-        repo.url,
-        repo.name,
-        repo.useProxy ?? true
-      );
+      const parsed = await fetchAndParseRepo(repo.url, repo.name, true);
       onUpdateRepo(
         repo.id,
         {
@@ -131,7 +124,7 @@ export function SourcesView({
     const trimmedName = name.trim();
     const normalized = normalizeRepoInputUrl(baseUrl);
     if (!trimmedName || !normalized) {
-      setError('Nama sumber dan tautan web wajib diisi.');
+      setError('Nama sumber dan tautan wajib diisi.');
       return;
     }
     try {
@@ -149,7 +142,7 @@ export function SourcesView({
       language: language.trim() || 'ID',
       description:
         description.trim() ||
-        (isJson ? 'Sumber katalog JSON eksternal.' : `Web baca komik langsung (${normalized}).`),
+        (isJson ? 'Katalog JSON eksternal.' : `Ekstraktor komik dari ${trimmedName}.`),
       enabled: true,
       useProxy: true,
     });
@@ -162,12 +155,12 @@ export function SourcesView({
   };
 
   return (
-    <section aria-label="Manajemen sumber dan repo web komik">
+    <section aria-label="Manajemen sumber dan repo komik">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Sumber &amp; Web Komik</h1>
+          <h1 className="page-title">Sumber Komik</h1>
           <p className="page-subtitle">
-            Tempelkan tautan web baca komik atau repo JSON lewat <strong>Add Repo</strong> — baca langsung dari webnya atau jelajahi katalognya otomatis.
+            Tambahkan tautan situs komik atau repo JSON lewat <strong>Add Repo</strong>. Komik yang berhasil diambil otomatis digabung di Beranda &amp; Pustaka.
           </p>
         </div>
 
@@ -179,7 +172,7 @@ export function SourcesView({
             onClick={() => setRepoModalOpen(true)}
           >
             <FolderGit2 size={17} />
-            <span>Add Repo / Web</span>
+            <span>Add Repo</span>
           </button>
 
           <button
@@ -215,23 +208,21 @@ export function SourcesView({
         </div>
       )}
 
-      {/* Repo / Web Komik Section */}
+      {/* Repo Section */}
       <div className="section-bar" style={{ marginTop: 4 }}>
-        <h2 className="section-heading">Repo &amp; Web Baca Komik</h2>
-        <span className="section-meta">{repos.length} terpasang</span>
+        <h2 className="section-heading">Repositori Sumber</h2>
+        <span className="section-meta">{repos.length} repo</span>
       </div>
 
       <div className="sources-layout" style={{ marginBottom: 28 }}>
         {repos.length === 0 ? (
           <div className="source-card glass-surface">
             <div className="source-main">
-              <div className="source-avatar">
-                <Globe size={20} />
-              </div>
+              <div className="source-avatar">RP</div>
               <div className="source-info">
-                <h3 className="source-name">Belum ada web komik atau repo</h3>
+                <h3 className="source-name">Belum ada repo terpasang</h3>
                 <p className="source-desc">
-                  Ketuk <strong>Add Repo / Web</strong> lalu tempelkan tautan situs baca komik favorit Anda (mis. <code>https://komiku.id</code>) atau link repo JSON untuk langsung membacanya dari Koma.
+                  Ketuk <strong>Add Repo</strong> untuk menambahkan tautan situs komik (mis. <code>mangadex.org</code>, <code>komiku.org</code>) atau link repo JSON.
                 </p>
               </div>
             </div>
@@ -242,7 +233,7 @@ export function SourcesView({
                 onClick={() => setRepoModalOpen(true)}
               >
                 <FolderGit2 size={15} />
-                <span>Add Repo / Web</span>
+                <span>Add Repo</span>
               </button>
             </div>
           </div>
@@ -250,35 +241,20 @@ export function SourcesView({
           repos.map((repo) => (
             <div key={repo.id} className="source-card glass-surface">
               <div className="source-main">
-                <div className="source-avatar">
-                  <Globe size={19} />
-                </div>
+                <div className="source-avatar">RP</div>
                 <div className="source-info">
                   <div className="source-title-row">
                     <h3 className="source-name">{repo.name}</h3>
-                    <span
-                      className={`source-tag ${repo.status === 'synced' ? '' : 'is-muted'}`}
-                    >
-                      {repo.sourceCount > 1 ? `${repo.sourceCount} sumber` : 'Terhubung'}
+                    <span className="source-tag">
+                      {repo.sourceCount > 1 ? `${repo.sourceCount} sumber` : 'Terpasang'}
                     </span>
                     <span className="source-tag is-muted">Sync {repo.lastSyncedAt}</span>
                   </div>
-                  {repo.statusMessage && (
-                    <p className="source-desc">{repo.statusMessage}</p>
-                  )}
                   <p className="source-url">{repo.url}</p>
                 </div>
               </div>
 
               <div className="source-controls">
-                <button
-                  type="button"
-                  className="btn-primary btn-sm"
-                  onClick={() => onOpenWebUrl(repo.name, repo.url)}
-                >
-                  <Globe size={14} />
-                  <span>Baca Web</span>
-                </button>
                 <button
                   type="button"
                   className="btn-glass btn-sm"
@@ -312,47 +288,38 @@ export function SourcesView({
       </div>
 
       <div className="sources-layout">
-        {sources.map((src) => {
-          const initials = src.name
-            .split(/\s+/)
-            .slice(0, 2)
-            .map((w) => w[0]?.toUpperCase() ?? '')
-            .join('');
-          const isWeb = src.baseUrl.startsWith('http');
+        {sources.length === 0 ? (
+          <div className="empty-panel glass-surface">
+            <h3>Belum ada sumber aktif</h3>
+            <p>
+              Tambahkan repo atau sumber komik di atas agar katalog komik langsung muncul di Beranda.
+            </p>
+          </div>
+        ) : (
+          sources.map((src) => {
+            const initials = src.name
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((w) => w[0]?.toUpperCase() ?? '')
+              .join('');
 
-          return (
-            <div key={src.id} className="source-card glass-surface">
-              <div className="source-main">
-                <div className="source-avatar">{initials || 'KM'}</div>
-                <div className="source-info">
-                  <div className="source-title-row">
-                    <h3 className="source-name">{src.name}</h3>
-                    <span className={`source-tag ${src.enabled ? '' : 'is-muted'}`}>
-                      {src.enabled ? 'Aktif' : 'Nonaktif'}
-                    </span>
-                    <span className="source-tag is-muted">{src.language}</span>
-                    {src.repoName && (
-                      <span className="source-tag is-muted">Repo: {src.repoName}</span>
-                    )}
+            return (
+              <div key={src.id} className="source-card glass-surface">
+                <div className="source-main">
+                  <div className="source-avatar">{initials || 'KM'}</div>
+                  <div className="source-info">
+                    <div className="source-title-row">
+                      <h3 className="source-name">{src.name}</h3>
+                      <span className={`source-tag ${src.enabled ? '' : 'is-muted'}`}>
+                        {src.enabled ? 'Aktif' : 'Nonaktif'}
+                      </span>
+                      <span className="source-tag is-muted">{src.language}</span>
+                    </div>
+                    <p className="source-url">{src.baseUrl}</p>
                   </div>
-                  <p className="source-desc">{src.description}</p>
-                  <p className="source-url">{src.baseUrl}</p>
                 </div>
-              </div>
 
-              <div className="source-controls">
-                {isWeb && (
-                  <button
-                    type="button"
-                    className="btn-glass btn-sm"
-                    onClick={() => onOpenWebUrl(src.name, src.baseUrl)}
-                  >
-                    <Globe size={14} />
-                    <span>Buka</span>
-                  </button>
-                )}
-
-                {!src.builtin && (
+                <div className="source-controls">
                   <button
                     type="button"
                     className="icon-pill-btn"
@@ -361,29 +328,29 @@ export function SourcesView({
                   >
                     <Trash2 size={16} />
                   </button>
-                )}
 
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={src.enabled}
-                  aria-label={`Aktifkan atau matikan ${src.name}`}
-                  className={`toggle-switch ${src.enabled ? 'is-on' : ''}`}
-                  onClick={() => onToggleSource(src.id)}
-                />
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={src.enabled}
+                    aria-label={`Aktifkan atau matikan ${src.name}`}
+                    className={`toggle-switch ${src.enabled ? 'is-on' : ''}`}
+                    onClick={() => onToggleSource(src.id)}
+                  />
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
 
-      {/* Add Repo / Web Komik Modal */}
+      {/* Add Repo Modal */}
       {repoModalOpen && (
         <div
           className="sheet-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Tambah repo atau tautan web baca komik"
+          aria-label="Tambah repo komik"
           onClick={() => setRepoModalOpen(false)}
         >
           <div
@@ -393,7 +360,7 @@ export function SourcesView({
           >
             <div className="sheet-handle" />
             <div className="section-bar" style={{ marginBottom: 4 }}>
-              <h2 className="section-heading">Add Repo / Web Komik</h2>
+              <h2 className="section-heading">Add Repo Komik</h2>
               <button
                 type="button"
                 className="icon-pill-btn"
@@ -404,7 +371,7 @@ export function SourcesView({
               </button>
             </div>
             <p className="page-subtitle" style={{ marginTop: 0 }}>
-              Tempelkan <strong>tautan web baca komik</strong> (contoh: <code>komiku.id</code>, <code>mangadex.org</code>) atau link repo JSON (<code>index.min.json</code>). Koma akan langsung menghubungkannya agar bisa dibaca langsung &amp; menyinkronkan katalog otomatis.
+              Masukkan tautan situs komik atau link repo JSON. Koma hanya mengambil daftar komik &amp; babnya untuk dibaca langsung di tampilan Koma.
             </p>
 
             <form className="form-stack" onSubmit={(e) => void handleAddRepoSubmit(e)}>
@@ -412,14 +379,14 @@ export function SourcesView({
 
               <div className="field-group">
                 <label className="field-label" htmlFor="input-repo-url">
-                  Tautan Web Baca Komik atau Link Repo
+                  URL Sumber / Repo Komik
                 </label>
                 <input
                   id="input-repo-url"
                   className="text-field"
                   type="text"
                   inputMode="url"
-                  placeholder="https://situs-komik-anda.com atau index.min.json"
+                  placeholder="https://mangadex.org atau https://komiku.org"
                   value={repoUrl}
                   onChange={(e) => setRepoUrl(e.target.value)}
                   autoFocus
@@ -428,35 +395,15 @@ export function SourcesView({
 
               <div className="field-group">
                 <label className="field-label" htmlFor="input-repo-name">
-                  Nama Tampilan (Opsional)
+                  Nama (Opsional)
                 </label>
                 <input
                   id="input-repo-name"
                   className="text-field"
                   type="text"
-                  placeholder="Otomatis dari nama web / repo"
+                  placeholder="Otomatis dari domain"
                   value={repoName}
                   onChange={(e) => setRepoName(e.target.value)}
-                />
-              </div>
-
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '6px 0',
-                }}
-              >
-                <span style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
-                  Sinkronisasi katalog komik otomatis
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={repoUseProxy}
-                  className={`toggle-switch ${repoUseProxy ? 'is-on' : ''}`}
-                  onClick={() => setRepoUseProxy((p) => !p)}
                 />
               </div>
 
@@ -474,7 +421,7 @@ export function SourcesView({
                   className="btn-primary"
                   disabled={repoLoading}
                 >
-                  {repoLoading ? 'Menghubungkan...' : 'Tambahkan & Sinkronkan'}
+                  {repoLoading ? 'Menyinkronkan...' : 'Tambahkan'}
                 </button>
               </div>
             </form>
@@ -498,7 +445,7 @@ export function SourcesView({
           >
             <div className="sheet-handle" />
             <div className="section-bar" style={{ marginBottom: 4 }}>
-              <h2 className="section-heading">Tambah Sumber Web / JSON</h2>
+              <h2 className="section-heading">Tambah Sumber</h2>
               <button
                 type="button"
                 className="icon-pill-btn"
@@ -508,9 +455,6 @@ export function SourcesView({
                 <X size={18} />
               </button>
             </div>
-            <p className="page-subtitle" style={{ marginTop: 0 }}>
-              Tambahkan tautan web baca komik atau feed JSON tunggal.
-            </p>
 
             <form className="form-stack" onSubmit={handleAddSourceSubmit}>
               {error && <div className="form-error">{error}</div>}
@@ -523,7 +467,7 @@ export function SourcesView({
                   id="input-source-name"
                   className="text-field"
                   type="text"
-                  placeholder="Mis. Web Komik Favorit"
+                  placeholder="Mis. MangaDex ID / Komiku"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
@@ -531,14 +475,14 @@ export function SourcesView({
 
               <div className="field-group">
                 <label className="field-label" htmlFor="input-source-url">
-                  URL Web Komik / Feed JSON
+                  URL Sumber / Feed JSON
                 </label>
                 <input
                   id="input-source-url"
                   className="text-field"
                   type="text"
                   inputMode="url"
-                  placeholder="https://situs-komik.com"
+                  placeholder="https://mangadex.org"
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
                 />
@@ -552,23 +496,9 @@ export function SourcesView({
                   id="input-source-lang"
                   className="text-field"
                   type="text"
-                  placeholder="ID / EN / JP"
+                  placeholder="ID / EN"
                   value={language}
                   onChange={(e) => setLanguage(e.target.value)}
-                />
-              </div>
-
-              <div className="field-group">
-                <label className="field-label" htmlFor="input-source-desc">
-                  Catatan Singkat (Opsional)
-                </label>
-                <input
-                  id="input-source-desc"
-                  className="text-field"
-                  type="text"
-                  placeholder="Web baca manga & manhwa favorit"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
                 />
               </div>
 
@@ -581,7 +511,7 @@ export function SourcesView({
                   Batal
                 </button>
                 <button type="submit" id="btn-submit-source" className="btn-primary">
-                  Simpan Sumber
+                  Simpan
                 </button>
               </div>
             </form>

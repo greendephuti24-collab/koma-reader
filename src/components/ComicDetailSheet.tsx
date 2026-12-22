@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { BookOpen, Bookmark, ChevronRight, Globe, X } from 'lucide-react';
+import { BookOpen, Bookmark, ChevronRight, X } from 'lucide-react';
 import type { Chapter, ComicItem, ReadingProgress } from '../types/comic';
 
 interface ComicDetailSheetProps {
@@ -10,7 +10,6 @@ interface ComicDetailSheetProps {
   onClose: () => void;
   onToggleBookmark: (comic: ComicItem) => void;
   onReadChapter: (comic: ComicItem, chapter: Chapter, startPage?: number) => void;
-  onOpenWebUrl?: (title: string, url: string) => void;
 }
 
 export function ComicDetailSheet({
@@ -21,7 +20,6 @@ export function ComicDetailSheet({
   onClose,
   onToggleBookmark,
   onReadChapter,
-  onOpenWebUrl,
 }: ComicDetailSheetProps) {
   useEffect(() => {
     if (!comic) return;
@@ -39,13 +37,10 @@ export function ComicDetailSheet({
     : comic.chapters[comic.chapters.length - 1] ?? comic.chapters[0];
 
   const handlePrimaryRead = () => {
-    if (resumeChapter) {
-      const pageIndex =
-        progress && progress.chapterId === resumeChapter.id ? progress.pageIndex : 0;
-      onReadChapter(comic, resumeChapter, pageIndex);
-    } else if (comic.url && onOpenWebUrl) {
-      onOpenWebUrl(comic.title, comic.url);
-    }
+    if (!resumeChapter) return;
+    const pageIndex =
+      progress && progress.chapterId === resumeChapter.id ? progress.pageIndex : 0;
+    onReadChapter(comic, resumeChapter, pageIndex);
   };
 
   return (
@@ -94,7 +89,7 @@ export function ComicDetailSheet({
                 id="btn-start-reading"
                 className="btn-primary"
                 onClick={handlePrimaryRead}
-                disabled={!resumeChapter && !comic.url}
+                disabled={!resumeChapter}
               >
                 <BookOpen size={17} />
                 <span>
@@ -102,22 +97,9 @@ export function ComicDetailSheet({
                     ? `Lanjut Bab ${progress.chapterNumber}`
                     : resumeChapter
                       ? `Mulai Bab ${resumeChapter.number}`
-                      : comic.url
-                        ? 'Baca Langsung di Web'
-                        : 'Belum Ada Bab'}
+                      : 'Memuat Bab...'}
                 </span>
               </button>
-
-              {comic.url && onOpenWebUrl && resumeChapter && (
-                <button
-                  type="button"
-                  className="btn-glass"
-                  onClick={() => onOpenWebUrl(comic.title, comic.url!)}
-                >
-                  <Globe size={16} />
-                  <span>Buka Web</span>
-                </button>
-              )}
 
               <button
                 type="button"

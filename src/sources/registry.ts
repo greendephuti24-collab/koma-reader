@@ -5,20 +5,12 @@ import type {
   ComicSourceAdapter,
   ComicSourceConfig,
 } from '../types/comic';
-import { createDemoAdapter, DEMO_SOURCE_CONFIG } from './demoAdapter';
 import { createUniversalAdapter, fetchComicDetailFromUrl } from './universalAdapter';
 
-export const DEFAULT_SOURCES: ComicSourceConfig[] = [DEMO_SOURCE_CONFIG];
+export const DEFAULT_SOURCES: ComicSourceConfig[] = [];
 
 export function instantiateAdapter(config: ComicSourceConfig): ComicSourceAdapter {
-  switch (config.kind) {
-    case 'local-demo':
-      return createDemoAdapter(config);
-    case 'json-feed':
-    case 'custom-adapter':
-    default:
-      return createUniversalAdapter(config);
-  }
+  return createUniversalAdapter(config);
 }
 
 export interface AggregatedCatalogResult {
@@ -29,10 +21,7 @@ export interface AggregatedCatalogResult {
 export async function loadCatalogFromSources(
   sources: ComicSourceConfig[]
 ): Promise<AggregatedCatalogResult> {
-  const activeSources = [...sources.filter((s) => s.enabled)].sort((a, b) => {
-    if (Boolean(a.builtin) === Boolean(b.builtin)) return 0;
-    return a.builtin ? 1 : -1;
-  });
+  const activeSources = sources.filter((s) => s.enabled);
   const results = await Promise.allSettled(
     activeSources.map(async (source) => {
       const adapter = instantiateAdapter(source);
@@ -40,13 +29,15 @@ export async function loadCatalogFromSources(
     })
   );
 
-  const comics: ComicItem[] = [];
+  const perSourceLists: ComicItem[][] = [];
   const errors: AggregatedCatalogResult['errors'] = [];
 
   results.forEach((result, index) => {
     const source = activeSources[index];
     if (result.status === 'fulfilled') {
-      comics.push(...result.value);
+      if (result.value.length > 0) {
+        perSourceLists.push(result.value);
+      }
     } else {
       errors.push({
         sourceId: source.id,
@@ -58,6 +49,15 @@ export async function loadCatalogFromSources(
       });
     }
   });
+
+  // Mix comics round-robin across all active sources
+  const comics: ComicItem[] = [];
+  const maxLen = perSourceLists.reduce((m, list) => Math.max(m, list.length), 0);
+  for (let i = 0; i < maxLen; i++) {
+    for (const list of perSourceLists) {
+      if (i < list.length) comics.push(list[i]);
+    }
+  }
 
   return { comics, errors };
 }
@@ -71,7 +71,8 @@ export async function loadChapterPages(
   comic: ComicItem,
   chapter: Chapter
 ): Promise<ComicPage[]> {
-  const source = sources.find((s) => s.id === comic.sourceId) ?? DEMO_SOURCE_CONFIG;
+  const source = sources.find((s) => s.id === comic.sourceId);
+  if (!source) return [];
   const adapter = instantiateAdapter(source);
   return adapter.getChapterPages(comic, chapter);
 }

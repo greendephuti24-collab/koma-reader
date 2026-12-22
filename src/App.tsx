@@ -3,10 +3,10 @@ import {
   BookMarked,
   BookOpen,
   Compass,
-  Globe,
   Home,
   Layers,
   Moon,
+  Plus,
   Search,
   Sun,
   Sunset,
@@ -16,7 +16,6 @@ import { ComicCard } from './components/ComicCard';
 import { ComicDetailSheet } from './components/ComicDetailSheet';
 import { ComicReader } from './components/ComicReader';
 import { SourcesView } from './components/SourcesView';
-import { WebComicViewer } from './components/WebComicViewer';
 import { loadCatalogFromSources, loadChapterPages, loadComicDetail } from './sources/registry';
 import { useKomaStore } from './store/useKomaStore';
 import {
@@ -28,7 +27,6 @@ import {
 } from './types/comic';
 
 type NavTab = 'home' | 'explore' | 'library' | 'sources';
-type LibraryFilter = 'bookmarks' | 'sources' | 'history';
 
 const THEME_OPTIONS: Array<{ id: AppTheme; label: string; icon: typeof Moon }> = [
   { id: 'obsidian', label: 'Malam', icon: Moon },
@@ -56,7 +54,6 @@ export default function App() {
   } = useKomaStore();
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
-  const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('bookmarks');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGenre, setSelectedGenre] = useState<string>('Semua');
   const [selectedStatus, setSelectedStatus] = useState<'all' | 'ongoing' | 'completed'>('all');
@@ -65,11 +62,10 @@ export default function App() {
   const [sourceErrors, setSourceErrors] = useState<
     Array<{ sourceId: string; sourceName: string; message: string }>
   >([]);
-  const [isLoadingCatalog, setIsLoadingCatalog] = useState(true);
+  const [isLoadingCatalog, setIsLoadingCatalog] = useState(false);
 
   const [detailComic, setDetailComic] = useState<ComicItem | null>(null);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
-  const [webViewer, setWebViewer] = useState<{ title: string; url: string } | null>(null);
   const [readerState, setReaderState] = useState<{
     comic: ComicItem;
     chapter: Chapter;
@@ -78,45 +74,33 @@ export default function App() {
     initialPage: number;
   } | null>(null);
 
-  const openWebUrl = useCallback((title: string, url: string) => {
-    setDetailComic(null);
-    setReaderState(null);
-    setWebViewer({ title, url });
+  const handleSelectComic = useCallback(async (comic: ComicItem) => {
+    setDetailComic(comic);
+    if (!comic.detailLoaded && comic.url) {
+      setIsLoadingDetail(true);
+      try {
+        const hydrated = await loadComicDetail(comic);
+        setDetailComic((curr) =>
+          curr && curr.id === comic.id && curr.sourceId === comic.sourceId ? hydrated : curr
+        );
+        setCatalog((prev) =>
+          prev.map((item) =>
+            item.id === comic.id && item.sourceId === comic.sourceId ? hydrated : item
+          )
+        );
+      } finally {
+        setIsLoadingDetail(false);
+      }
+    }
   }, []);
 
-  const activeWebSources = useMemo(
-    () => sources.filter((s) => s.enabled && s.baseUrl.startsWith('http')),
-    [sources]
-  );
-
-  const handleSelectComic = useCallback(
-    async (comic: ComicItem) => {
-      if (comic.isWebPortal && comic.url) {
-        openWebUrl(comic.title, comic.url);
-        return;
-      }
-      setDetailComic(comic);
-      if (!comic.detailLoaded && comic.url) {
-        setIsLoadingDetail(true);
-        try {
-          const hydrated = await loadComicDetail(comic);
-          setDetailComic((curr) =>
-            curr && curr.id === comic.id && curr.sourceId === comic.sourceId ? hydrated : curr
-          );
-          setCatalog((prev) =>
-            prev.map((item) =>
-              item.id === comic.id && item.sourceId === comic.sourceId ? hydrated : item
-            )
-          );
-        } finally {
-          setIsLoadingDetail(false);
-        }
-      }
-    },
-    [openWebUrl]
-  );
-
   const refreshCatalog = useCallback(async () => {
+    if (sources.filter((s) => s.enabled).length === 0) {
+      setCatalog([]);
+      setSourceErrors([]);
+      setIsLoadingCatalog(false);
+      return;
+    }
     setIsLoadingCatalog(true);
     try {
       const result = await loadCatalogFromSources(sources);
@@ -147,7 +131,7 @@ export default function App() {
         return false;
       }
       if (q) {
-        const hay = `${comic.title} ${comic.author} ${comic.genres.join(' ')} ${comic.sourceName}`.toLowerCase();
+        const hay = `${comic.title} ${comic.author} ${comic.genres.join(' ')}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
@@ -159,11 +143,6 @@ export default function App() {
       catalog.filter((c) => bookmarks.includes(getComicKey(c.sourceId, c.id))),
     [catalog, bookmarks]
   );
-
-  const userSourceComics = useMemo(() => {
-    const builtinIds = new Set(sources.filter((s) => s.builtin).map((s) => s.id));
-    return catalog.filter((c) => !builtinIds.has(c.sourceId));
-  }, [catalog, sources]);
 
   const continueEntry = historyList[0];
   const continueComic = useMemo(() => {
@@ -242,6 +221,8 @@ export default function App() {
     },
   ];
 
+  const hasActiveSource = sources.some((s) => s.enabled);
+
   return (
     <div className="app-shell">
       {/* Desktop Slim Frosted Sidebar Rail */}
@@ -302,7 +283,7 @@ export default function App() {
 
       {/* Main Content Stage */}
       <div className="main-stage">
-        {/* Mobile Sticky Glass Top Bar */}
+        {/* Mobile/Tablet Sticky Glass Top Bar */}
         <header className="mobile-topbar">
           <div className="mobile-brand">
             <div className="brand-emblem" style={{ width: 30, height: 30, fontSize: 16 }}>
@@ -427,7 +408,7 @@ export default function App() {
                     <button
                       type="button"
                       className="btn-glass"
-                      onClick={() => setDetailComic(continueComic)}
+                      onClick={() => void handleSelectComic(continueComic)}
                     >
                       Daftar Bab
                     </button>
@@ -435,60 +416,62 @@ export default function App() {
                 </section>
               )}
 
-              {/* Connected Web Comic Sites Quick-Launch Bar */}
-              {activeWebSources.length > 0 && (
-                <section aria-label="Web komik baca langsung" style={{ marginBottom: 24 }}>
-                  <div className="section-bar" style={{ marginBottom: 10 }}>
-                    <h2 className="section-heading">Web Komik Anda</h2>
-                    <span className="section-meta">Ketuk untuk baca langsung</span>
-                  </div>
-                  <div className="chips-scroll" style={{ paddingBottom: 6 }}>
-                    {activeWebSources.map((src) => (
-                      <button
-                        key={src.id}
-                        type="button"
-                        className="btn-glass btn-sm"
-                        style={{ flexShrink: 0 }}
-                        onClick={() => openWebUrl(src.name, src.baseUrl)}
-                      >
-                        <Globe size={15} style={{ color: 'var(--accent)' }} />
-                        <span>{src.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {/* Genre Swipe Chips */}
+              {/* Mixed Catalog Grid (No Source Names Shown) */}
               <div className="section-bar">
                 <h2 className="section-heading">Katalog Terbaru</h2>
                 <span className="section-meta">{filteredCatalog.length} judul</span>
               </div>
 
-              <div className="chips-scroll" role="tablist" aria-label="Filter genre">
-                {genres.map((genre) => (
-                  <button
-                    key={genre}
-                    type="button"
-                    role="tab"
-                    aria-selected={selectedGenre === genre}
-                    className={`chip ${selectedGenre === genre ? 'is-active' : ''}`}
-                    onClick={() => setSelectedGenre(genre)}
-                  >
-                    {genre}
-                  </button>
-                ))}
-              </div>
+              {genres.length > 1 && (
+                <div className="chips-scroll" role="tablist" aria-label="Filter genre">
+                  {genres.map((genre) => (
+                    <button
+                      key={genre}
+                      type="button"
+                      role="tab"
+                      aria-selected={selectedGenre === genre}
+                      className={`chip ${selectedGenre === genre ? 'is-active' : ''}`}
+                      onClick={() => setSelectedGenre(genre)}
+                    >
+                      {genre}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {sourceErrors.length > 0 && (
+                <div className="form-error" style={{ marginBottom: 16 }}>
+                  {sourceErrors.map((err) => (
+                    <div key={err.sourceId}>{err.message}</div>
+                  ))}
+                </div>
+              )}
 
               {isLoadingCatalog ? (
                 <div className="empty-panel glass-surface">
-                  <p>Memuat katalog dari sumber aktif...</p>
+                  <p>Mengambil komik dari sumber aktif...</p>
+                </div>
+              ) : !hasActiveSource ? (
+                <div className="empty-panel glass-surface">
+                  <h3>Belum ada sumber komik</h3>
+                  <p>
+                    Tambahkan tautan sumber atau repo komik di menu Sumber agar komik langsung muncul di sini.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ marginTop: 8 }}
+                    onClick={() => setActiveTab('sources')}
+                  >
+                    <Plus size={17} />
+                    <span>Tambah Sumber</span>
+                  </button>
                 </div>
               ) : filteredCatalog.length === 0 ? (
                 <div className="empty-panel glass-surface">
-                  <h3>Tidak ada komik yang cocok</h3>
+                  <h3>Komik belum termuat</h3>
                   <p>
-                    Coba ubah kata kunci pencarian, pilih genre lain, atau aktifkan sumber di tab Sumber.
+                    Periksa pesan di atas atau coba sumber lain di menu Sumber (misalnya <code>mangadex.org</code> yang terbuka langsung dari browser).
                   </p>
                 </div>
               ) : (
@@ -520,7 +503,7 @@ export default function App() {
                 <div>
                   <h1 className="page-title">Jelajah Katalog</h1>
                   <p className="page-subtitle">
-                    Saring komik lintas sumber berdasarkan judul, status rilis, atau genre favorit.
+                    Saring komik berdasarkan judul, status rilis, atau genre favorit.
                   </p>
                 </div>
 
@@ -530,7 +513,7 @@ export default function App() {
                     id="input-search-explore"
                     className="search-input"
                     type="search"
-                    placeholder="Cari komik, pengarang, sumber..."
+                    placeholder="Cari komik atau pengarang..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     autoFocus
@@ -615,175 +598,34 @@ export default function App() {
                 <div>
                   <h1 className="page-title">Pustaka Pribadi</h1>
                   <p className="page-subtitle">
-                    Komik dari sumber yang Anda tambahkan, daftar simpan, dan riwayat baca.
+                    Komik yang Anda simpan di bookmark.
                   </p>
                 </div>
-
-                <div className="chips-scroll" style={{ padding: 0, margin: 0 }}>
-                  <button
-                    type="button"
-                    className={`chip ${libraryFilter === 'bookmarks' ? 'is-active' : ''}`}
-                    onClick={() => setLibraryFilter('bookmarks')}
-                  >
-                    Tersimpan ({bookmarkedComics.length})
-                  </button>
-                  <button
-                    type="button"
-                    className={`chip ${libraryFilter === 'sources' ? 'is-active' : ''}`}
-                    onClick={() => setLibraryFilter('sources')}
-                  >
-                    Dari Sumber ({userSourceComics.length})
-                  </button>
-                  <button
-                    type="button"
-                    className={`chip ${libraryFilter === 'history' ? 'is-active' : ''}`}
-                    onClick={() => setLibraryFilter('history')}
-                  >
-                    Riwayat ({historyList.length})
-                  </button>
-                </div>
+                <span className="section-meta">{bookmarkedComics.length} tersimpan</span>
               </div>
 
-              {/* Connected Comic Websites Always Visible in Pustaka */}
-              {activeWebSources.length > 0 && (
-                <section aria-label="Web komik di pustaka" style={{ marginBottom: 26 }}>
-                  <div className="section-bar" style={{ marginBottom: 10 }}>
-                    <h2 className="section-heading">Web Komik Tersambung</h2>
-                    <span className="section-meta">{activeWebSources.length} situs aktif</span>
-                  </div>
-                  <div className="sources-layout">
-                    {activeWebSources.map((src) => (
-                      <div key={src.id} className="source-card glass-surface">
-                        <div className="source-main" style={{ alignItems: 'center' }}>
-                          <div className="source-avatar">
-                            <Globe size={19} />
-                          </div>
-                          <div className="source-info">
-                            <h3 className="source-name">{src.name}</h3>
-                            <p className="source-url">{src.baseUrl}</p>
-                          </div>
-                        </div>
-                        <div className="source-controls">
-                          <button
-                            type="button"
-                            className="btn-primary btn-sm"
-                            onClick={() => openWebUrl(src.name, src.baseUrl)}
-                          >
-                            <Globe size={14} />
-                            <span>Baca Langsung</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {libraryFilter === 'bookmarks' ? (
-                bookmarkedComics.length === 0 ? (
-                  <div className="empty-panel glass-surface">
-                    <h3>Pustaka masih kosong</h3>
-                    <p>
-                      Ketuk ikon pita pada sampul komik untuk menyimpannya di sini agar mudah ditemukan kembali.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="comic-grid">
-                    {bookmarkedComics.map((comic) => {
-                      const key = getComicKey(comic.sourceId, comic.id);
-                      return (
-                        <ComicCard
-                          key={key}
-                          comic={comic}
-                          isBookmarked
-                          progress={progressMap[key]}
-                          onSelect={(c) => void handleSelectComic(c)}
-                          onToggleBookmark={(c) =>
-                            toggleBookmark(getComicKey(c.sourceId, c.id))
-                          }
-                        />
-                      );
-                    })}
-                  </div>
-                )
-              ) : libraryFilter === 'sources' ? (
-                userSourceComics.length === 0 ? (
-                  <div className="empty-panel glass-surface">
-                    <h3>Belum ada komik dari sumber tambahan</h3>
-                    <p>
-                      Tambahkan tautan web baca komik atau repo JSON melalui menu Sumber, lalu katalognya akan otomatis tampil di sini.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="comic-grid">
-                    {userSourceComics.map((comic) => {
-                      const key = getComicKey(comic.sourceId, comic.id);
-                      return (
-                        <ComicCard
-                          key={key}
-                          comic={comic}
-                          isBookmarked={bookmarks.includes(key)}
-                          progress={progressMap[key]}
-                          onSelect={(c) => void handleSelectComic(c)}
-                          onToggleBookmark={(c) =>
-                            toggleBookmark(getComicKey(c.sourceId, c.id))
-                          }
-                        />
-                      );
-                    })}
-                  </div>
-                )
-              ) : historyList.length === 0 ? (
+              {bookmarkedComics.length === 0 ? (
                 <div className="empty-panel glass-surface">
-                  <h3>Belum ada riwayat baca</h3>
-                  <p>Setiap bab yang Anda buka akan tercatat otomatis di sini.</p>
+                  <h3>Pustaka masih kosong</h3>
+                  <p>
+                    Ketuk ikon pita pada sampul komik untuk menyimpannya ke Pustaka Pribadi.
+                  </p>
                 </div>
               ) : (
-                <div className="sources-layout">
-                  {historyList.map((entry) => {
-                    const comic = catalog.find(
-                      (c) => c.sourceId === entry.sourceId && c.id === entry.comicId
-                    );
+                <div className="comic-grid">
+                  {bookmarkedComics.map((comic) => {
+                    const key = getComicKey(comic.sourceId, comic.id);
                     return (
-                      <div key={entry.comicKey} className="source-card glass-surface">
-                        <div className="source-main" style={{ alignItems: 'center' }}>
-                          <img
-                            src={entry.cover}
-                            alt={entry.title}
-                            style={{
-                              width: 52,
-                              height: 74,
-                              objectFit: 'cover',
-                              borderRadius: 10,
-                              flexShrink: 0,
-                            }}
-                          />
-                          <div className="source-info">
-                            <h2 className="source-name">{entry.title}</h2>
-                            <p className="source-desc">
-                              Bab {entry.chapterNumber} · {entry.chapterTitle}
-                            </p>
-                            <p className="source-url">
-                              Halaman {entry.pageIndex + 1} dari {entry.totalPages}
-                            </p>
-                          </div>
-                        </div>
-
-                        {comic && (
-                          <button
-                            type="button"
-                            className="btn-primary btn-sm"
-                            onClick={() => {
-                              const ch =
-                                comic.chapters.find((c) => c.id === entry.chapterId) ??
-                                comic.chapters[0];
-                              if (ch) void openChapter(comic, ch, entry.pageIndex);
-                            }}
-                          >
-                            Lanjut Baca
-                          </button>
-                        )}
-                      </div>
+                      <ComicCard
+                        key={key}
+                        comic={comic}
+                        isBookmarked
+                        progress={progressMap[key]}
+                        onSelect={(c) => void handleSelectComic(c)}
+                        onToggleBookmark={(c) =>
+                          toggleBookmark(getComicKey(c.sourceId, c.id))
+                        }
+                      />
                     );
                   })}
                 </div>
@@ -805,13 +647,12 @@ export default function App() {
               onAddRepo={addRepo}
               onUpdateRepo={updateRepo}
               onRemoveRepo={removeRepo}
-              onOpenWebUrl={openWebUrl}
             />
           )}
         </main>
       </div>
 
-      {/* Mobile Floating Glass Bottom Thumb-Dock */}
+      {/* Mobile & Tablet Floating Glass Bottom Thumb-Dock */}
       <div className="mobile-dock-wrap">
         <nav className="mobile-dock glass-strong" aria-label="Navigasi bawah ponsel">
           {navItems.map((item) => {
@@ -851,7 +692,6 @@ export default function App() {
         onReadChapter={(comic, chapter, startPage) =>
           void openChapter(comic, chapter, startPage)
         }
-        onOpenWebUrl={openWebUrl}
       />
 
       {/* Fullscreen Immersive Eye-Care Comic Reader */}
@@ -869,17 +709,6 @@ export default function App() {
             void openChapter(readerState.comic, nextChapter, 0)
           }
           onClose={() => setReaderState(null)}
-        />
-      )}
-
-      {/* Direct Web Comic Reader ("Baca Langsung dari Web") */}
-      {webViewer && (
-        <WebComicViewer
-          title={webViewer.title}
-          initialUrl={webViewer.url}
-          settings={settings}
-          onUpdateSettings={updateSettings}
-          onClose={() => setWebViewer(null)}
         />
       )}
     </div>
