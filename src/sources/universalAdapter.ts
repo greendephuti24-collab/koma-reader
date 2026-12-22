@@ -422,6 +422,7 @@ export async function fetchComicDetailFromUrl(comic: ComicItem): Promise<ComicIt
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (res.ok && ct.includes('json')) {
       const payload = (await res.json()) as {
+        cover?: string;
         synopsis?: string;
         genres?: string[];
         chapters?: Chapter[];
@@ -430,6 +431,7 @@ export async function fetchComicDetailFromUrl(comic: ComicItem): Promise<ComicIt
         payload.chapters && payload.chapters.length > 0 ? payload.chapters : comic.chapters;
       return {
         ...comic,
+        cover: payload.cover || comic.cover,
         synopsis: payload.synopsis || comic.synopsis,
         genres: payload.genres && payload.genres.length > 0 ? payload.genres : comic.genres,
         chapters,
