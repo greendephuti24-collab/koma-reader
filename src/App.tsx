@@ -439,7 +439,7 @@ export default function App() {
                 </div>
               )}
 
-              {sourceErrors.length > 0 && (
+              {sourceErrors.length > 0 && catalog.length === 0 && (
                 <div className="form-error" style={{ marginBottom: 16 }}>
                   {sourceErrors.map((err) => (
                     <div key={err.sourceId}>{err.message}</div>
